@@ -1,13 +1,17 @@
 package app
 
 import (
+	"bufio"
 	"embed"
 	"encoding/json"
 	"fmt"
 	"html/template"
 	"io/fs"
+	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/PeterKopa/ck-train/internal/challenges"
 	"github.com/PeterKopa/ck-train/internal/kube"
@@ -24,11 +28,12 @@ type Config struct {
 }
 
 type Server struct {
-	config     Config
-	templates  *template.Template
-	challenges *challenges.Registry
-	progress   *progress.Store
-	runner     *kube.Runner
+	config         Config
+	templates      *template.Template
+	challenges     *challenges.Registry
+	progress       *progress.Store
+	runner         *kube.Runner
+	clusterManager *kube.ClusterManager
 }
 
 type challengeListPageData struct {
@@ -62,11 +67,12 @@ func NewServer(config Config) (*Server, error) {
 	}
 
 	return &Server{
-		config:     config,
-		templates:  templates,
-		challenges: registry,
-		progress:   store,
-		runner:     kube.NewRunner(),
+		config:         config,
+		templates:      templates,
+		challenges:     registry,
+		progress:       store,
+		runner:         kube.NewRunner(),
+		clusterManager: kube.NewClusterManager(),
 	}, nil
 }
 
@@ -78,15 +84,59 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/challenges/{id}/start", s.handleStart)
 	mux.HandleFunc("POST /api/challenges/{id}/reset", s.handleReset)
 	mux.HandleFunc("POST /api/challenges/{id}/verify", s.handleVerify)
+	mux.HandleFunc("GET /api/challenges/{id}/terminal", s.handleTerminalWS)
 	mux.HandleFunc("GET /api/challenges/{id}/hints/{level}", s.handleHint)
 	mux.HandleFunc("GET /api/challenges/{id}/solution", s.handleSolution)
+	mux.HandleFunc("GET /api/cluster/status", s.handleClusterStatus)
+	mux.HandleFunc("POST /api/cluster/kind/create", s.handleKindCreate)
+	mux.HandleFunc("POST /api/cluster/kind/delete", s.handleKindDelete)
 
 	staticFS, err := fs.Sub(embeddedFiles, "static")
 	if err == nil {
 		mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
 	}
 
-	return mux
+	return loggingMiddleware(mux)
+}
+
+// loggingMiddleware protokolliert jede HTTP-Anfrage mit Methode, Pfad, Status und Dauer.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+// Hijack wird von gorilla/websocket benoetigt um die Verbindung zu uebernehmen.
+func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := r.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, fmt.Errorf("underlying ResponseWriter does not implement http.Hijacker")
+	}
+	return h.Hijack()
+}
+
+func loggingMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		level := slog.LevelInfo
+		if rec.status >= 500 {
+			level = slog.LevelError
+		} else if rec.status >= 400 {
+			level = slog.LevelWarn
+		}
+		slog.Log(r.Context(), level, "http",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", rec.status,
+			"duration", time.Since(start).Round(time.Millisecond),
+		)
+	})
 }
 
 func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
@@ -249,11 +299,17 @@ func (s *Server) prepareChallenge(r *http.Request, challenge challenges.Challeng
 
 func (s *Server) render(w http.ResponseWriter, name string, data any) {
 	if err := s.templates.ExecuteTemplate(w, name, data); err != nil {
+		slog.Error("template render", "template", name, "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
 
 func (s *Server) writeJSON(w http.ResponseWriter, status int, payload any) {
+	if status >= 500 {
+		slog.Error("api error", "status", status, "payload", payload)
+	} else if status >= 400 {
+		slog.Warn("api error", "status", status, "payload", payload)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)

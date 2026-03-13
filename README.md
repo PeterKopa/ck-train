@@ -58,6 +58,7 @@ Das Setup bringt mit:
 - isolierten Docker-Daemon im Devcontainer
 - `kubectl`
 - `kind`
+- `tilt`
 
 Homebrew ist im Container direkt verfuegbar und kann fuer weitere CLI-Tools genutzt werden.
 
@@ -72,6 +73,28 @@ Danach startest du die App mit:
 ```bash
 go run ./cmd/ck-train
 ```
+
+Fuer die taegliche Steuerung nutze primaer Tilt:
+
+```bash
+tilt up
+```
+
+Im `Tiltfile` ist der Ablauf vorkonfiguriert:
+
+- `cluster-health` laeuft beim Start automatisch
+- `ck-train-server` startet erst nach erfolgreichem Health-Check
+- manuelle Helper-Resources: `cluster-info`, `kind-create`, `kind-delete`, `kubectl-get-nodes`
+
+Das `Makefile` bleibt als optionaler CLI-Fallback erhalten:
+
+- `make cluster-info`
+- `make kind-create`
+- `make kind-delete`
+- `make get-nodes`
+- `make cluster-health`
+
+Die Health-Pruefung liefert eine Kurzdiagnose fuer Context, API-Erreichbarkeit und Node-Ready-Status.
 
 Die Weboberflaeche ist dann unter `http://localhost:8080` erreichbar.
 

@@ -1,0 +1,138 @@
+package kube
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+type ClusterStatus struct {
+	KindClusterName   string `json:"kindClusterName"`
+	KubectlAvailable  bool   `json:"kubectlAvailable"`
+	KindAvailable     bool   `json:"kindAvailable"`
+	CurrentContext    string `json:"currentContext,omitempty"`
+	ClusterReachable  bool   `json:"clusterReachable"`
+	KindClusterExists bool   `json:"kindClusterExists"`
+	Message           string `json:"message,omitempty"`
+}
+
+type ClusterManager struct {
+	kubectlBin      string
+	kindBin         string
+	kindClusterName string
+}
+
+func NewClusterManager() *ClusterManager {
+	clusterName := os.Getenv("CKTRAIN_KIND_CLUSTER")
+	if clusterName == "" {
+		cwd, err := os.Getwd()
+		if err == nil {
+			clusterName = filepath.Base(cwd) + "-kind"
+		}
+	}
+	if clusterName == "" {
+		clusterName = "ck-train-kind"
+	}
+
+	return &ClusterManager{
+		kubectlBin:      "kubectl",
+		kindBin:         "kind",
+		kindClusterName: clusterName,
+	}
+}
+
+func (m *ClusterManager) Status(ctx context.Context) (ClusterStatus, error) {
+	status := ClusterStatus{KindClusterName: m.kindClusterName}
+
+	if _, err := exec.LookPath(m.kubectlBin); err == nil {
+		status.KubectlAvailable = true
+		contextOut, contextErr := runCommand(ctx, m.kubectlBin, "config", "current-context")
+		if contextErr == nil {
+			status.CurrentContext = strings.TrimSpace(contextOut)
+		}
+
+		if _, reachErr := runCommand(ctx, m.kubectlBin, "cluster-info"); reachErr == nil {
+			status.ClusterReachable = true
+		} else {
+			status.Message = reachErr.Error()
+		}
+	} else {
+		status.Message = fmt.Sprintf("%s nicht gefunden", m.kubectlBin)
+	}
+
+	if _, err := exec.LookPath(m.kindBin); err == nil {
+		status.KindAvailable = true
+		clustersOut, clustersErr := runCommand(ctx, m.kindBin, "get", "clusters")
+		if clustersErr != nil {
+			if status.Message == "" {
+				status.Message = clustersErr.Error()
+			}
+		} else {
+			for _, line := range strings.Split(clustersOut, "\n") {
+				if strings.TrimSpace(line) == m.kindClusterName {
+					status.KindClusterExists = true
+					break
+				}
+			}
+		}
+	} else if status.Message == "" {
+		status.Message = fmt.Sprintf("%s nicht gefunden", m.kindBin)
+	}
+
+	return status, nil
+}
+
+func (m *ClusterManager) CreateKindCluster(ctx context.Context) (string, error) {
+	out, err := runCommand(ctx, m.kindBin, "create", "cluster", "--name", m.kindClusterName)
+	if err != nil {
+		if strings.Contains(err.Error(), "already exists") {
+			return fmt.Sprintf("Kind-Cluster %q existiert bereits", m.kindClusterName), nil
+		}
+		return "", err
+	}
+
+	if strings.TrimSpace(out) == "" {
+		return fmt.Sprintf("Kind-Cluster %q wurde erstellt", m.kindClusterName), nil
+	}
+	return strings.TrimSpace(out), nil
+}
+
+func (m *ClusterManager) DeleteKindCluster(ctx context.Context) (string, error) {
+	out, err := runCommand(ctx, m.kindBin, "delete", "cluster", "--name", m.kindClusterName)
+	if err != nil {
+		if strings.Contains(err.Error(), "No kind clusters found") || strings.Contains(err.Error(), "not found") {
+			return fmt.Sprintf("Kind-Cluster %q ist bereits entfernt", m.kindClusterName), nil
+		}
+		return "", err
+	}
+
+	if strings.TrimSpace(out) == "" {
+		return fmt.Sprintf("Kind-Cluster %q wurde geloescht", m.kindClusterName), nil
+	}
+	return strings.TrimSpace(out), nil
+}
+
+func runCommand(ctx context.Context, bin string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, bin, args...)
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		detail := strings.TrimSpace(stderr.String())
+		if detail == "" {
+			detail = strings.TrimSpace(stdout.String())
+		}
+		if detail == "" {
+			detail = err.Error()
+		}
+		return "", fmt.Errorf("%s %v fehlgeschlagen: %s", bin, args, detail)
+	}
+
+	return stdout.String(), nil
+}

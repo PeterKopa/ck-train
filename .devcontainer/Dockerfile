@@ -1,4 +1,4 @@
-ARG VARIANT="1-1.26-bookworm"
+ARG VARIANT="dev-1.26-bookworm"
 FROM mcr.microsoft.com/devcontainers/go:${VARIANT}
 
 ARG USERNAME=vscode
@@ -15,9 +15,10 @@ USER ${USERNAME}
 ENV NONINTERACTIVE=1
 ENV HOMEBREW_PREFIX=${BREW_PREFIX}
 ENV PATH=${BREW_PREFIX}/bin:${BREW_PREFIX}/sbin:${PATH}
+ENV BREW_BIN=${BREW_PREFIX}/bin/brew
 
 RUN bash -lc 'if ! command -v brew >/dev/null 2>&1; then /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"; fi'
-RUN bash -lc 'brew analytics off'
-RUN bash -lc 'brew install kind kubectl && brew cleanup --prune=all'
+RUN ${BREW_BIN} analytics off
+RUN ${BREW_BIN} install kind kubectl tilt vim && ${BREW_BIN} cleanup --prune=all
 RUN echo 'eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"' >> /home/${USERNAME}/.bashrc \
 	&& echo 'eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"' >> /home/${USERNAME}/.zshrc

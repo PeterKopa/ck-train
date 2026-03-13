@@ -59,7 +59,9 @@ a {
   font-weight: 700;
 }
 
-h1, h2, h3 {
+h1,
+h2,
+h3 {
   font-family: "IBM Plex Serif", Georgia, serif;
   margin: 0 0 12px;
 }
@@ -262,6 +264,69 @@ pre {
   text-decoration: none;
 }
 
+.cluster-panel {
+  margin-top: 20px;
+}
+
+.cluster-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.cluster-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cluster-kv {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+}
+
+.terminal-panel {
+  margin-top: 20px;
+}
+
+.terminal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.terminal-status {
+  margin: 6px 0 0;
+}
+
+.terminal-box {
+  min-height: 340px;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: #121721;
+  padding: 8px;
+}
+
+.terminal-box .xterm-viewport {
+  border-radius: 12px;
+}
+
+.terminal-box.fallback-terminal {
+  white-space: pre-wrap;
+  color: #e5e7eb;
+  font-family: "IBM Plex Mono", Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-y: auto;
+}
+
 ol {
   padding-left: 22px;
   line-height: 1.7;
@@ -281,5 +346,15 @@ ol {
   .panel,
   .card {
     border-radius: 20px;
+  }
+
+  .terminal-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .cluster-head {
+    flex-direction: column;
+    align-items: stretch;
   }
 }

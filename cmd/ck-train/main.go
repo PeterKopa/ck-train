@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 
@@ -9,6 +10,9 @@ import (
 )
 
 func main() {
+	// Strukturiertes Text-Logging damit Tilt-Stream gut lesbar bleibt.
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
 	config := app.Config{
 		Address:       getenv("CKTRAIN_ADDR", ":8080"),
 		ChallengesDir: getenv("CKTRAIN_CHALLENGES_DIR", "challenges"),
@@ -20,7 +24,7 @@ func main() {
 		log.Fatalf("failed to initialize server: %v", err)
 	}
 
-	log.Printf("ck-train listening on %s", config.Address)
+	slog.Info("ck-train listening", "addr", config.Address)
 	if err := http.ListenAndServe(config.Address, server.Routes()); err != nil {
 		log.Fatalf("server stopped: %v", err)
 	}

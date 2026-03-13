@@ -166,11 +166,14 @@ func (v *Verifier) fetch(ctx context.Context, ref challenges.ResourceRef) (*unst
 	}
 
 	resourceClient := v.dynamic.Resource(mapping.Resource)
+	var namespacedClient dynamic.ResourceInterface
 	if mapping.Scope.Name() == meta.RESTScopeNameNamespace {
-		resourceClient = resourceClient.Namespace(ref.Namespace)
+		namespacedClient = resourceClient.Namespace(ref.Namespace)
+	} else {
+		namespacedClient = resourceClient
 	}
 
-	obj, err := resourceClient.Get(ctx, ref.Name, metav1.GetOptions{})
+	obj, err := namespacedClient.Get(ctx, ref.Name, metav1.GetOptions{})
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil, false, nil

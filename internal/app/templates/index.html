@@ -15,6 +15,23 @@
       <p class="lead">Loese echte Aufgaben gegen deinen Kind-Cluster, pruefe das Ergebnis gegen Regeln und ziehe bei Bedarf Hinweise oder eine Referenzloesung.</p>
     </section>
 
+    <section class="panel cluster-panel">
+      <div class="cluster-head">
+        <div>
+          <h2>Cluster Control</h2>
+          <p class="muted">Status deines aktuellen Kubernetes-Kontexts und One-Click Aktionen fuer einen lokalen Kind-Cluster.</p>
+        </div>
+        <div class="cluster-actions">
+          <button class="button button-secondary" type="button" id="cluster-refresh">Status aktualisieren</button>
+          <button class="button" type="button" id="cluster-create">Kind erstellen</button>
+          <button class="button button-danger" type="button" id="cluster-delete">Kind loeschen</button>
+        </div>
+      </div>
+      <div id="cluster-status" class="status-box">
+        <p class="muted">Clusterstatus wird geladen...</p>
+      </div>
+    </section>
+
     <section class="grid">
       {{range .Challenges}}
       <article class="card">
@@ -39,6 +56,92 @@
       {{end}}
     </section>
   </main>
+
+  <script>
+    const clusterStatus = document.getElementById('cluster-status');
+    const clusterRefresh = document.getElementById('cluster-refresh');
+    const clusterCreate = document.getElementById('cluster-create');
+    const clusterDelete = document.getElementById('cluster-delete');
+
+    async function callJson(url, options = {}) {
+      const response = await fetch(url, options);
+      const payload = await response.json();
+      if (!response.ok || payload.ok === false) {
+        throw new Error(payload.error || 'Unbekannter Fehler');
+      }
+      return payload;
+    }
+
+    function boolLabel(value) {
+      return value ? 'ja' : 'nein';
+    }
+
+    function renderStatus(status) {
+      clusterStatus.innerHTML = '';
+
+      const items = [
+        `Kind Cluster Name: ${status.kindClusterName}`,
+        `kubectl verfuegbar: ${boolLabel(status.kubectlAvailable)}`,
+        `kind verfuegbar: ${boolLabel(status.kindAvailable)}`,
+        `Current Context: ${status.currentContext || '-'}`,
+        `Cluster erreichbar: ${boolLabel(status.clusterReachable)}`,
+        `Kind Cluster vorhanden: ${boolLabel(status.kindClusterExists)}`
+      ];
+
+      const list = document.createElement('ul');
+      list.className = 'cluster-kv';
+      for (const item of items) {
+        const li = document.createElement('li');
+        li.textContent = item;
+        list.appendChild(li);
+      }
+
+      clusterStatus.appendChild(list);
+
+      if (status.message) {
+        const note = document.createElement('p');
+        note.className = 'status-warning';
+        note.textContent = status.message;
+        clusterStatus.appendChild(note);
+      }
+    }
+
+    function renderError(error) {
+      clusterStatus.innerHTML = '';
+      const p = document.createElement('p');
+      p.className = 'status-error';
+      p.textContent = error.message;
+      clusterStatus.appendChild(p);
+    }
+
+    async function loadClusterStatus() {
+      try {
+        const payload = await callJson('/api/cluster/status');
+        renderStatus(payload.status);
+      } catch (error) {
+        renderError(error);
+      }
+    }
+
+    async function runClusterAction(url, confirmMessage = '') {
+      if (confirmMessage && !window.confirm(confirmMessage)) {
+        return;
+      }
+
+      try {
+        const payload = await callJson(url, { method: 'POST' });
+        renderStatus(payload.status);
+      } catch (error) {
+        renderError(error);
+      }
+    }
+
+    clusterRefresh.addEventListener('click', () => loadClusterStatus());
+    clusterCreate.addEventListener('click', () => runClusterAction('/api/cluster/kind/create'));
+    clusterDelete.addEventListener('click', () => runClusterAction('/api/cluster/kind/delete', 'Kind-Cluster wirklich loeschen?'));
+
+    loadClusterStatus();
+  </script>
 </body>
 </html>
 {{end}}

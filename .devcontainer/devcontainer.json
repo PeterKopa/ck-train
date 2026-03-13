@@ -4,7 +4,7 @@
     "dockerfile": "Dockerfile",
     "context": "..",
     "args": {
-      "VARIANT": "1-1.26-bookworm"
+      "VARIANT": "dev-1.26-bookworm"
     }
   },
   "features": {
@@ -14,8 +14,19 @@
       "installDockerComposeSwitch": true
     }
   },
-  "forwardPorts": [8080],
+  "runArgs": [
+    // SECURITY: Required for Docker-in-Docker so the devcontainer can run Kind locally.
+    // This grants broad kernel-level privileges to the container.
+    // Use only for trusted local development, not for shared or CI environments.
+    "--privileged",
+    "--cgroupns=host"
+  ],
+  "remoteEnv": {
+    "KUBECONFIG": "/home/vscode/.kube/config",
+    "CKTRAIN_KIND_CLUSTER": "ck-train-kind"
+  },
   "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "postStartCommand": "bash .devcontainer/post-start.sh",
   "remoteUser": "vscode",
   "customizations": {
     "vscode": {

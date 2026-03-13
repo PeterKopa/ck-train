@@ -1,12 +1,15 @@
 {{define "challenge"}}
 <!DOCTYPE html>
 <html lang="de">
+
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Challenge.Metadata.Title}} | ck-train</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css">
   <link rel="stylesheet" href="/static/style.css">
 </head>
+
 <body data-challenge-id="{{.Challenge.Metadata.ID}}">
   <main class="shell challenge-shell">
     <a class="back" href="/challenges">Zurueck zur Uebersicht</a>
@@ -65,13 +68,263 @@
         </div>
       </div>
     </section>
+
+    <section class="panel terminal-panel">
+      <div class="terminal-head">
+        <div>
+          <h2>Workspace Terminal</h2>
+          <p class="muted">Interaktive Session fuer diese Challenge. Ziel: mit <strong>kubectl</strong> und
+            <strong>vim</strong> arbeiten und danach pruefen.
+          </p>
+          <p id="terminal-connection-status" class="status-info terminal-status">Verbinde Terminal...</p>
+        </div>
+        <button class="button button-secondary" id="terminal-reconnect" type="button">Terminal neu verbinden</button>
+      </div>
+      <div id="terminal" class="terminal-box" aria-label="Challenge terminal"></div>
+    </section>
   </main>
 
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js"></script>
   <script>
     const challengeId = document.body.dataset.challengeId;
     const statusBox = document.getElementById('status-box');
     const resultsList = document.getElementById('results-list');
     const contentBox = document.getElementById('content-box');
+    const terminalRoot = document.getElementById('terminal');
+    const reconnectButton = document.getElementById('terminal-reconnect');
+    const terminalConnectionStatus = document.getElementById('terminal-connection-status');
+
+    let term = null;
+    let fitAddon = null;
+    let terminalFallback = false;
+    let socket;
+    let connectTimeout;
+
+    function setTerminalConnectionStatus(text, variant = 'info') {
+      terminalConnectionStatus.textContent = text;
+      terminalConnectionStatus.className = `terminal-status status-${variant}`;
+    }
+
+    function terminalWrite(line) {
+      if (term) {
+        term.write(line);
+        return;
+      }
+
+      if (!terminalFallback) {
+        terminalRoot.classList.add('fallback-terminal');
+        terminalRoot.textContent = '';
+        terminalFallback = true;
+      }
+
+      terminalRoot.textContent += line.replace(/\r/g, '');
+      terminalRoot.scrollTop = terminalRoot.scrollHeight;
+    }
+
+    function initTerminalUi() {
+      try {
+        if (!window.Terminal || !window.FitAddon || !window.FitAddon.FitAddon) {
+          throw new Error('xterm assets nicht geladen');
+        }
+
+        term = new window.Terminal({
+          cursorBlink: true,
+          convertEol: true,
+          fontFamily: 'IBM Plex Mono, Menlo, monospace',
+          fontSize: 14,
+          theme: {
+            background: '#121721',
+            foreground: '#e5e7eb',
+            cursor: '#ffd166'
+          }
+        });
+
+        fitAddon = new window.FitAddon.FitAddon();
+        term.loadAddon(fitAddon);
+        term.open(terminalRoot);
+        fitAddon.fit();
+
+        term.onData((data) => {
+          if (!socket || socket.readyState !== WebSocket.OPEN) {
+            return;
+          }
+          socket.send(JSON.stringify({ type: 'input', data }));
+        });
+        return true;
+      } catch (error) {
+        const msg = error && error.message ? error.message : 'Unbekannter Initialisierungsfehler';
+        setTerminalConnectionStatus(`Terminal-UI Fehler: ${msg}`, 'error');
+        terminalWrite(`[ck-train] Terminal-UI Fehler: ${msg}\n`);
+        return false;
+      }
+    }
+
+    function loadScript(src) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = src;
+        script.async = true;
+        script.onload = resolve;
+        script.onerror = () => reject(new Error(`Script konnte nicht geladen werden: ${src}`));
+        document.head.appendChild(script);
+      });
+    }
+
+    async function ensureXtermAssets() {
+      if (window.Terminal && window.FitAddon && window.FitAddon.FitAddon) {
+        return true;
+      }
+
+      const fallbackSources = [
+        [
+          'https://unpkg.com/@xterm/xterm@5.5.0/lib/xterm.js',
+          'https://unpkg.com/@xterm/addon-fit@0.10.0/lib/addon-fit.js'
+        ],
+        [
+          'https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js',
+          'https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js'
+        ]
+      ];
+
+      for (const pair of fallbackSources) {
+        try {
+          await loadScript(pair[0]);
+          await loadScript(pair[1]);
+          if (window.Terminal && window.FitAddon && window.FitAddon.FitAddon) {
+            terminalWrite(`[ck-train] xterm Fallback geladen: ${pair[0]}\n`);
+            return true;
+          }
+        } catch (_) {
+          terminalWrite(`[ck-train] xterm Fallback fehlgeschlagen: ${pair[0]}\n`);
+        }
+      }
+
+      return false;
+    }
+
+    function sendResize() {
+      if (!socket || socket.readyState !== WebSocket.OPEN) {
+        return;
+      }
+
+      const cols = term ? term.cols : 120;
+      const rows = term ? term.rows : 30;
+      socket.send(JSON.stringify({
+        type: 'resize',
+        cols,
+        rows
+      }));
+    }
+
+    function connectTerminal() {
+      setTerminalConnectionStatus('Verbinde Terminal...', 'info');
+
+      if (connectTimeout) {
+        window.clearTimeout(connectTimeout);
+      }
+
+      if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+        socket.close();
+      }
+
+      const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+      const wsUrl = `${proto}://${window.location.host}/api/challenges/${challengeId}/terminal`;
+
+      try {
+        socket = new WebSocket(wsUrl);
+      } catch (error) {
+        const msg = error && error.message ? error.message : 'WebSocket konnte nicht erstellt werden';
+        setTerminalConnectionStatus(`Terminal-Fehler: ${msg}`, 'error');
+        terminalWrite(`\r\n[ck-train] WebSocket-Constructor Fehler: ${msg}\r\n`);
+        return;
+      }
+
+      socket.binaryType = 'arraybuffer';
+
+      connectTimeout = window.setTimeout(() => {
+        if (socket && socket.readyState === WebSocket.CONNECTING) {
+          setTerminalConnectionStatus(`Verbindung haengt (Timeout) zu ${window.location.host}.`, 'error');
+          terminalWrite('\r\n[ck-train] Timeout beim Verbinden. Bitte neu verbinden oder Browser-Konsole pruefen.\r\n');
+          socket.close();
+        }
+      }, 8000);
+
+      socket.addEventListener('open', () => {
+        window.clearTimeout(connectTimeout);
+        terminalWrite('\r\n[ck-train] Verbunden.\r\n');
+        setTerminalConnectionStatus('Terminal verbunden', 'success');
+        sendResize();
+      });
+
+      socket.addEventListener('message', (event) => {
+        if (typeof event.data === 'string') {
+          terminalWrite(event.data);
+          return;
+        }
+
+        if (event.data instanceof ArrayBuffer) {
+          const text = new TextDecoder().decode(new Uint8Array(event.data));
+          terminalWrite(text);
+          return;
+        }
+
+        if (event.data instanceof Blob) {
+          event.data.arrayBuffer().then((buffer) => {
+            const text = new TextDecoder().decode(new Uint8Array(buffer));
+            terminalWrite(text);
+          });
+        }
+      });
+
+      socket.addEventListener('close', (event) => {
+        window.clearTimeout(connectTimeout);
+        terminalWrite('\r\n[ck-train] Session beendet.\r\n');
+        const code = event && typeof event.code === 'number' ? ` [code ${event.code}]` : '';
+        const reason = event && event.reason ? ` (${event.reason})` : '';
+        setTerminalConnectionStatus(`Terminal getrennt${code}${reason}. Neu verbinden klicken.`, 'warning');
+      });
+
+      socket.addEventListener('error', () => {
+        window.clearTimeout(connectTimeout);
+        terminalWrite('\r\n[ck-train] Terminal-Fehler. Bitte neu verbinden.\r\n');
+        const state = socket ? socket.readyState : -1;
+        setTerminalConnectionStatus(`Terminal-Fehler (state ${state}). Bitte neu verbinden.`, 'error');
+      });
+    }
+
+    reconnectButton.addEventListener('click', () => connectTerminal());
+    window.addEventListener('resize', () => {
+      if (fitAddon) {
+        fitAddon.fit();
+      }
+      sendResize();
+    });
+
+    window.addEventListener('error', (event) => {
+      const msg = event && event.message ? event.message : 'Unbekannter Script-Fehler';
+      setTerminalConnectionStatus(`JavaScript-Fehler: ${msg}`, 'error');
+      terminalWrite(`\r\n[ck-train] JavaScript-Fehler: ${msg}\r\n`);
+    });
+
+    setTerminalConnectionStatus('JS geladen. Initialisiere Terminal...', 'info');
+    terminalWrite('[ck-train] JavaScript gestartet. Verbindungsaufbau folgt.\n');
+
+    if (!initTerminalUi()) {
+      ensureXtermAssets().then((loaded) => {
+        if (loaded) {
+          initTerminalUi();
+          sendResize();
+          if (socket && socket.readyState === WebSocket.OPEN) {
+            terminalWrite('[ck-train] Terminal-UI nachgeladen.\n');
+          }
+        } else {
+          setTerminalConnectionStatus('Terminal-UI Fehler: xterm nicht ladbar', 'error');
+          terminalWrite('[ck-train] xterm konnte nicht geladen werden, Text-Fallback aktiv.\n');
+        }
+      });
+    }
+    connectTerminal();
 
     async function callJson(url, options = {}) {
       const response = await fetch(url, options);
@@ -154,5 +407,6 @@
     });
   </script>
 </body>
+
 </html>
 {{end}}
