@@ -1,0 +1,44 @@
+{{define "index"}}
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ck-train</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main class="shell">
+    <section class="hero">
+      <p class="eyebrow">Kubernetes Exam Trainer</p>
+      <h1>Cluster-Labs mit Verifikation</h1>
+      <p class="lead">Loese echte Aufgaben gegen deinen Kind-Cluster, pruefe das Ergebnis gegen Regeln und ziehe bei Bedarf Hinweise oder eine Referenzloesung.</p>
+    </section>
+
+    <section class="grid">
+      {{range .Challenges}}
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <p class="muted">{{.Challenge.Metadata.Difficulty}}</p>
+            <h2>{{.Challenge.Metadata.Title}}</h2>
+          </div>
+          <span class="badge {{if .Progress.SolvedAt}}badge-ok{{else}}badge-pending{{end}}">
+            {{if .Progress.SolvedAt}}geloest{{else}}offen{{end}}
+          </span>
+        </div>
+        <p>{{.Challenge.Spec.Summary}}</p>
+        <p class="muted">Cluster: {{.Challenge.Spec.Cluster}}</p>
+        <div class="tags">
+          {{range .Challenge.Metadata.Tags}}
+          <span>{{.}}</span>
+          {{end}}
+        </div>
+        <a class="button" href="/challenges/{{.Challenge.Metadata.ID}}">Aufgabe oeffnen</a>
+      </article>
+      {{end}}
+    </section>
+  </main>
+</body>
+</html>
+{{end}}

@@ -1,0 +1,158 @@
+{{define "challenge"}}
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Challenge.Metadata.Title}} | ck-train</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-challenge-id="{{.Challenge.Metadata.ID}}">
+  <main class="shell challenge-shell">
+    <a class="back" href="/challenges">Zurueck zur Uebersicht</a>
+
+    <section class="hero hero-compact">
+      <p class="eyebrow">{{.Challenge.Metadata.Difficulty}} / {{.Challenge.Spec.Cluster}}</p>
+      <h1>{{.Challenge.Metadata.Title}}</h1>
+      <p class="lead">{{.Challenge.Spec.Summary}}</p>
+    </section>
+
+    <section class="panel">
+      <h2>Aufgabe</h2>
+      <ol>
+        {{range .Challenge.Spec.Instructions}}
+        <li>{{.}}</li>
+        {{end}}
+      </ol>
+      <div class="actions">
+        <button class="button" data-action="start">Starten</button>
+        <button class="button button-secondary" data-action="verify">Pruefen</button>
+        <button class="button button-secondary" data-action="reset">Reset</button>
+        <button class="button button-ghost" data-action="hint-1">Hinweis 1</button>
+        <button class="button button-ghost" data-action="hint-2">Hinweis 2</button>
+        <button class="button button-danger" data-action="solution">Loesung zeigen</button>
+      </div>
+    </section>
+
+    <section class="layout">
+      <div class="panel">
+        <h2>Status</h2>
+        <div id="status-box" class="status-box">
+          {{if .Progress.SolvedAt}}
+          <p class="status-success">Die Aufgabe wurde bereits erfolgreich verifiziert.</p>
+          {{else}}
+          <p class="muted">Noch keine erfolgreiche Verifikation gespeichert.</p>
+          {{end}}
+        </div>
+        {{if .Progress.LastResults}}
+        <ul id="results-list" class="results">
+          {{range .Progress.LastResults}}
+          <li class="{{if .Passed}}pass{{else}}fail{{end}}">
+            <strong>{{.Message}}</strong>
+            {{if .Detail}}<span>{{.Detail}}</span>{{end}}
+          </li>
+          {{end}}
+        </ul>
+        {{else}}
+        <ul id="results-list" class="results"></ul>
+        {{end}}
+      </div>
+
+      <div class="panel">
+        <h2>Hilfen und Loesung</h2>
+        <div id="content-box" class="content-box">
+          <p class="muted">Waehle einen Hinweis oder lasse dir die Referenzloesung anzeigen.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const challengeId = document.body.dataset.challengeId;
+    const statusBox = document.getElementById('status-box');
+    const resultsList = document.getElementById('results-list');
+    const contentBox = document.getElementById('content-box');
+
+    async function callJson(url, options = {}) {
+      const response = await fetch(url, options);
+      const payload = await response.json();
+      if (!response.ok || payload.ok === false) {
+        throw new Error(payload.error || 'Unbekannter Fehler');
+      }
+      return payload;
+    }
+
+    function renderStatus(message, variant = 'info') {
+      statusBox.innerHTML = '';
+      const paragraph = document.createElement('p');
+      paragraph.className = `status-${variant}`;
+      paragraph.textContent = message;
+      statusBox.appendChild(paragraph);
+    }
+
+    function renderResults(results = []) {
+      resultsList.innerHTML = '';
+      for (const result of results) {
+        const item = document.createElement('li');
+        item.className = result.passed ? 'pass' : 'fail';
+        const title = document.createElement('strong');
+        title.textContent = result.message;
+        item.appendChild(title);
+        if (result.detail) {
+          const detail = document.createElement('span');
+          detail.textContent = result.detail;
+          item.appendChild(detail);
+        }
+        resultsList.appendChild(item);
+      }
+    }
+
+    function renderContent(title, content) {
+      contentBox.innerHTML = '';
+      const heading = document.createElement('h3');
+      heading.textContent = title;
+      const pre = document.createElement('pre');
+      pre.textContent = content;
+      contentBox.appendChild(heading);
+      contentBox.appendChild(pre);
+    }
+
+    async function handleAction(action) {
+      try {
+        if (action === 'start' || action === 'reset') {
+          await callJson(`/api/challenges/${challengeId}/${action}`, { method: 'POST' });
+          renderStatus(action === 'start' ? 'Challenge vorbereitet. Du kannst jetzt im Cluster arbeiten.' : 'Challenge wurde auf den Ausgangszustand zurueckgesetzt.', 'info');
+          renderResults([]);
+          return;
+        }
+
+        if (action === 'verify') {
+          const payload = await callJson(`/api/challenges/${challengeId}/verify`, { method: 'POST' });
+          renderStatus(payload.solved ? 'Alle Checks bestanden.' : 'Nicht alle Checks sind bestanden.', payload.solved ? 'success' : 'warning');
+          renderResults(payload.results);
+          return;
+        }
+
+        if (action.startsWith('hint-')) {
+          const level = action.split('-')[1];
+          const payload = await callJson(`/api/challenges/${challengeId}/hints/${level}`);
+          renderContent(`Hinweis ${payload.level}: ${payload.title}`, payload.content);
+          return;
+        }
+
+        if (action === 'solution') {
+          const payload = await callJson(`/api/challenges/${challengeId}/solution`);
+          renderContent('Referenzloesung', payload.content);
+        }
+      } catch (error) {
+        renderStatus(error.message, 'error');
+      }
+    }
+
+    document.querySelectorAll('[data-action]').forEach((button) => {
+      button.addEventListener('click', () => handleAction(button.dataset.action));
+    });
+  </script>
+</body>
+</html>
+{{end}}
