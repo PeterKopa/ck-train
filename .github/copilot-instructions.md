@@ -52,3 +52,12 @@ The Go HTTP server (`internal/app`) loads challenges from `challenges/` on start
 - All paths in `challenge.yaml` are relative to the challenge directory.
 - Static assets and templates are embedded into the binary at build time (`//go:embed`).
 - The kind cluster name defaults to `ck-train-kind` and is controlled via `$CKTRAIN_KIND_CLUSTER`.
+
+## Documentation State Rules
+
+- `docs/` describes the current implemented state (Ist-Zustand).
+- `docs/wip/` describes planned or target changes that may not be implemented yet (Soll-/Zielzustand).
+- When both differ, treat `docs/` as source of truth for current behavior and `docs/wip/` as roadmap intent.
+- If implementation changes behavior, API, schema, or UX flows, update the corresponding `docs/` pages in the same change.
+- If roadmap decisions or planned target behavior change, update `docs/wip/` in the same change.
+- Before finishing work, verify that code changes and documentation are consistent.

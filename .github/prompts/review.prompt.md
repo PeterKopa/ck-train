@@ -59,6 +59,13 @@ For changed files under `docs/`:
 - API endpoint descriptions in `docs/api.md` match the routes registered in `internal/app/server.go`
 - check types documented in `docs/challenge-format.md` match the `switch` in `internal/kube/verifier.go`
 
+Also enforce documentation state rules:
+
+- `docs/` must reflect current implemented behavior (Ist-Zustand)
+- `docs/wip/` must reflect planned/target behavior (Soll-/Zielzustand)
+- if implementation behavior/API/schema/UX changed but `docs/` was not updated, report a `missing` finding
+- if roadmap/target behavior changed but `docs/wip/` was not updated, report a `missing` finding
+
 ---
 
 ### 4. API Consistency

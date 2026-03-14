@@ -77,6 +77,11 @@ A challenge describes:
 - reference solution
 - verification rules
 
+Planned extension for challenge content:
+
+- localizable fields with an extensible locale model (initial minimum: German (`de`) and English (`en`))
+- explicit fallback language when a translation is missing: always English (`en`)
+
 ## Existing Check Types
 
 - `resource_exists`
@@ -123,7 +128,63 @@ Next meaningful tasks:
 - Progressive hint unlock
 - Optional step-by-step solution with reference manifest
 
-### Phase 4: Optional Cluster Management
+### Phase 4: Multilingual Challenges (DE/EN)
+
+Objective:
+
+- challenges should be available in German and English first, and be extendable to additional languages without duplicating setup, reset, solution, or verification logic
+
+Scope:
+
+- make user-facing challenge texts localizable: title, description, hint texts, and optional solution explanation text
+- keep technical parts language-neutral: manifests, checks, IDs, and file paths
+
+Proposed schema direction:
+
+- support language maps in `challenge.yaml`, e.g. `titleI18n`, `descriptionI18n`
+- support localized hints, e.g. `hints[].textI18n`
+- define app-level locale settings:
+  - `defaultLocale` (initially `en`, may be changed later)
+  - `fallbackLocale` (fixed to `en`)
+  - `requiredLocales` (must always include `en`; initially `en`, `de`)
+  - optional `enabledLocales` list for future additions (e.g. `fr`, `es`)
+- initial language resolution should use browser preference (`Accept-Language`) when supported by `enabledLocales`
+- allow UI language selection from configured enabled locales (initially `en`/`de`), with manual user selection taking precedence over browser preference
+- fallback order: selected locale -> configured `defaultLocale` (if available) -> English (`en`, guaranteed to exist)
+
+Locale resolution order (authoritative):
+
+1. explicit request locale (e.g. query parameter `?lang=de`) if valid and enabled
+2. persisted user locale (cookie/session) if valid and enabled
+  - source: dedicated cookie (e.g. `cktrain_lang`) or server-side session
+3. browser locale from `Accept-Language` if valid and enabled
+4. configured `defaultLocale` if enabled
+5. English (`en`) as hard fallback
+
+Implementation steps:
+
+1. Extend challenge types in `internal/challenges/types.go` with optional i18n fields.
+2. Update loader validation in `internal/challenges/loader.go` to enforce configured `requiredLocales` (initially `en` and `de`) for new multilingual challenges.
+3. Keep backward compatibility for existing single-language challenges by mapping old fields to English (`en`) at load time.
+4. Expose selected locale in HTTP handlers and templates (`internal/app/server.go`, `internal/app/templates/`).
+5. Implement locale negotiation in handlers: `Accept-Language` for first visit, then persist explicit user choice in cookie or session (e.g. `cktrain_lang`) as override.
+6. Render localized title/description/hints in UI and provide a visible language switch control.
+7. Add tests for loader fallback behavior, full locale resolution order, browser-locale negotiation, and user-override precedence.
+8. Migrate existing challenge `basic-workload` to bilingual content as reference.
+
+Acceptance criteria:
+
+- switching UI language updates challenge text immediately without reapplying manifests
+- verifier behavior is unchanged across languages
+- old single-language challenge files continue to load
+- adding a third language should require only content/config updates, not verifier or runner code changes
+- every multilingual challenge includes an English (`en`) translation for all required user-facing fields
+- users with a German browser receive German content automatically when `de` is available
+- users can always switch language manually in the UI, and this choice overrides browser preference
+- locale selection follows the defined priority matrix (request -> persisted choice -> browser -> default -> `en`)
+- the manually selected locale is persisted (cookie or session) and reused on subsequent visits
+
+### Phase 5: Optional Cluster Management
 
 Later:
 

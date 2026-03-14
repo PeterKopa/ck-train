@@ -19,6 +19,13 @@ Review priorities (highest to lowest):
 4. API/documentation mismatches.
 5. Missing or weak tests.
 
+Documentation state consistency (mandatory):
+- Treat `docs/` as current implemented behavior (Ist-Zustand).
+- Treat `docs/wip/` as planned/target behavior (Soll-/Zielzustand).
+- If a PR changes implementation behavior/API/schema/UX, verify corresponding `docs/` updates are included.
+- If a PR changes planned target behavior, verify corresponding `docs/wip/` updates are included.
+- Report missing documentation updates as findings.
+
 Project map:
 - Entry point: cmd/ck-train/main.go
 - HTTP routes: internal/app/server.go
