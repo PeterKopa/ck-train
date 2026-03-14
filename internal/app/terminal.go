@@ -31,7 +31,7 @@ var terminalUpgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
 		origin := r.Header.Get("Origin")
 		if origin == "" {
-			return true
+			return false
 		}
 
 		parsed, err := url.Parse(origin)
@@ -150,6 +150,8 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	go func() {
 		_ = shell.Wait()
+		writeMu.Lock()
+		defer writeMu.Unlock()
 		_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "session ended"), timeNow())
 	}()
 
@@ -191,6 +193,12 @@ func buildTerminalToolPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.RemoveAll(toolDir)
+		}
+	}()
 
 	kubectlBinary, err := exec.LookPath("kubectl")
 	if err != nil {
@@ -235,6 +243,7 @@ func buildTerminalToolPath() (string, error) {
 		}
 	}
 
+	cleanup = false
 	return toolDir, nil
 }
 

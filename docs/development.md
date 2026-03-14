@@ -75,7 +75,7 @@ following resources:
 | `kind-create` | manual | Creates the kind cluster |
 | `kind-delete` | manual | Deletes the kind cluster |
 | `kubectl-get-nodes` | manual | `kubectl get nodes -o wide` |
-| `checks` | auto | Runs linting and tests |
+| `checks` | manual | Runs linting and tests |
 
 The server restarts automatically when Go source files, templates, challenge
 files, or `go.mod` change.

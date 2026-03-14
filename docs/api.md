@@ -97,6 +97,7 @@ POST /api/challenges/{id}/verify
 ```json
 {
   "ok": true,
+  "solved": false,
   "results": [
     {
       "id": "namespace-exists",
@@ -110,7 +111,7 @@ POST /api/challenges/{id}/verify
       "type": "field_equals",
       "message": "Deployment has exactly 3 replicas.",
       "passed": false,
-      "detail": "expected 3, found 1"
+	  "detail": "erwartet 3, gefunden 1"
     }
   ]
 }
@@ -120,6 +121,7 @@ POST /api/challenges/{id}/verify
 
 | Field | Type | Description |
 |-------|------|-------------|
+| `solved` | bool | Whether all checks passed |
 | `id` | string | Check ID from `challenge.yaml` |
 | `type` | string | Check type (see [Check Types](challenge-format.md#check-types)) |
 | `message` | string | Human-readable description |
@@ -251,8 +253,16 @@ GET /api/cluster/status
 
 ```json
 {
-  "ok": false,
-  "error": "dial tcp: connection refused"
+  "ok": true,
+  "status": {
+    "kindClusterName": "ck-train-kind",
+    "kubectlAvailable": true,
+    "kindAvailable": true,
+    "currentContext": "kind-ck-train-kind",
+    "clusterReachable": false,
+    "kindClusterExists": true,
+    "message": "kubectl [cluster-info] fehlgeschlagen: ..."
+  }
 }
 ```
 

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -124,6 +125,25 @@ func TestSanitizeKubectlCompletionScript_RemovesForbiddenRedirects(t *testing.T)
 
 	if strings.Contains(got, "& ||") {
 		t.Fatalf("invalid syntax artifact produced by sanitizer: %q", got)
+	}
+}
+
+func TestTerminalUpgraderRejectsEmptyOrigin(t *testing.T) {
+	t.Parallel()
+
+	req := httptest.NewRequest("GET", "http://127.0.0.1:8080/api/challenges/test/terminal", nil)
+	if terminalUpgrader.CheckOrigin(req) {
+		t.Fatalf("expected empty origin to be rejected")
+	}
+}
+
+func TestTerminalUpgraderAllowsLoopbackOriginMatch(t *testing.T) {
+	t.Parallel()
+
+	req := httptest.NewRequest("GET", "http://127.0.0.1:8080/api/challenges/test/terminal", nil)
+	req.Header.Set("Origin", "http://localhost:8080")
+	if !terminalUpgrader.CheckOrigin(req) {
+		t.Fatalf("expected localhost origin to be accepted for loopback host")
 	}
 }
 

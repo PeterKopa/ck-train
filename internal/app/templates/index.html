@@ -130,6 +130,11 @@
 
       try {
         const payload = await callJson(url, { method: 'POST' });
+        if (payload.message) {
+          payload.status.message = payload.status.message
+            ? `${payload.message} (${payload.status.message})`
+            : payload.message;
+        }
         renderStatus(payload.status);
       } catch (error) {
         renderError(error);
