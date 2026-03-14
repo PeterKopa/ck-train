@@ -65,7 +65,7 @@ Homebrew is available directly and can be used to install additional CLI tools.
 After opening in the container, create a cluster:
 
 ```bash
-kind create cluster --name ck-train
+kind create cluster --name ck-train-kind --config .devcontainer/kindconfig.yaml
 ```
 
 Then start the app:
@@ -96,7 +96,7 @@ The `Makefile` is available as an optional CLI fallback:
 
 The health check provides a quick diagnosis of the context, API reachability, and node-ready status.
 
-The web interface is available at `http://localhost:8080`.
+The web interface is available at `http://127.0.0.1:8080` by default. Override the bind address with `CKTRAIN_ADDR` if you intentionally want remote access.
 
 Note on isolation:
 
@@ -108,7 +108,7 @@ Note on isolation:
 
 If you prefer to work directly on macOS, you need:
 
-- Go 1.24+
+- Go 1.26.1+
 - `kubectl`
 - `kind`
 - Docker Desktop
@@ -116,7 +116,7 @@ If you prefer to work directly on macOS, you need:
 The same workflow applies:
 
 ```bash
-kind create cluster --name ck-train
+kind create cluster --name ck-train-kind --config .devcontainer/kindconfig.yaml
 go run ./cmd/ck-train
 ```
 

@@ -12,10 +12,10 @@ import (
 
 func main() {
 	// Strukturiertes Text-Logging damit Tilt-Stream gut lesbar bleibt.
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel()})))
 
 	config := app.Config{
-		Address:       getenv("CKTRAIN_ADDR", ":8080"),
+		Address:       getenv("CKTRAIN_ADDR", "127.0.0.1:8080"),
 		ChallengesDir: getenv("CKTRAIN_CHALLENGES_DIR", "challenges"),
 		ProgressFile:  getenv("CKTRAIN_PROGRESS_FILE", ".ck-train-progress.json"),
 	}
@@ -46,4 +46,17 @@ func getenv(key, fallback string) string {
 	}
 
 	return fallback
+}
+
+func logLevel() slog.Level {
+	switch getenv("CKTRAIN_LOG_LEVEL", "info") {
+	case "debug":
+		return slog.LevelDebug
+	case "warn":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
 }

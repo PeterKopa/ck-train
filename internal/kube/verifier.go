@@ -168,6 +168,9 @@ func (v *Verifier) fetch(ctx context.Context, ref challenges.ResourceRef) (*unst
 	resourceClient := v.dynamic.Resource(mapping.Resource)
 	var namespacedClient dynamic.ResourceInterface
 	if mapping.Scope.Name() == meta.RESTScopeNameNamespace {
+		if ref.Namespace == "" {
+			return nil, false, fmt.Errorf("resource %s/%s requires a namespace", ref.Kind, ref.Name)
+		}
 		namespacedClient = resourceClient.Namespace(ref.Namespace)
 	} else {
 		namespacedClient = resourceClient

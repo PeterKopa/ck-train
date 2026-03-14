@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type Challenge struct {
@@ -67,17 +68,47 @@ type ResourceRef struct {
 	Name       string `yaml:"name" json:"name"`
 }
 
-func (c Challenge) ResolvePath(relativePath string) string {
-	return filepath.Join(c.BaseDir, filepath.Clean(relativePath))
-}
-
-func (c Challenge) ResolvePaths(relativePaths []string) []string {
-	resolved := make([]string, 0, len(relativePaths))
-	for _, path := range relativePaths {
-		resolved = append(resolved, c.ResolvePath(path))
+func (c Challenge) ResolvePath(relativePath string) (string, error) {
+	if relativePath == "" {
+		return "", fmt.Errorf("path must not be empty")
+	}
+	if filepath.IsAbs(relativePath) {
+		return "", fmt.Errorf("path %q must be relative to the challenge directory", relativePath)
 	}
 
-	return resolved
+	baseDir, err := filepath.Abs(c.BaseDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve challenge base dir: %w", err)
+	}
+
+	resolved := filepath.Join(baseDir, filepath.Clean(relativePath))
+	resolved, err = filepath.EvalSymlinks(resolved)
+	if err != nil {
+		return "", fmt.Errorf("resolve path %q: %w", relativePath, err)
+	}
+
+	rel, err := filepath.Rel(baseDir, resolved)
+	if err != nil {
+		return "", fmt.Errorf("validate path %q: %w", relativePath, err)
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes the challenge directory", relativePath)
+	}
+
+	return resolved, nil
+}
+
+func (c Challenge) ResolvePaths(relativePaths []string) ([]string, error) {
+	resolved := make([]string, 0, len(relativePaths))
+	for _, path := range relativePaths {
+		resolvedPath, err := c.ResolvePath(path)
+		if err != nil {
+			return nil, err
+		}
+		resolved = append(resolved, resolvedPath)
+	}
+
+	return resolved, nil
 }
 
 func (c Challenge) HintContent(index int) (Hint, string, error) {
@@ -86,7 +117,11 @@ func (c Challenge) HintContent(index int) (Hint, string, error) {
 	}
 
 	hint := c.Spec.Hints[index]
-	content, err := os.ReadFile(c.ResolvePath(hint.File))
+	resolvedPath, err := c.ResolvePath(hint.File)
+	if err != nil {
+		return Hint{}, "", err
+	}
+	content, err := os.ReadFile(resolvedPath)
 	if err != nil {
 		return Hint{}, "", err
 	}
@@ -95,7 +130,11 @@ func (c Challenge) HintContent(index int) (Hint, string, error) {
 }
 
 func (c Challenge) SolutionContent() (string, error) {
-	content, err := os.ReadFile(c.ResolvePath(c.Spec.Solution.File))
+	resolvedPath, err := c.ResolvePath(c.Spec.Solution.File)
+	if err != nil {
+		return "", err
+	}
+	content, err := os.ReadFile(resolvedPath)
 	if err != nil {
 		return "", err
 	}

@@ -6,7 +6,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Challenge.Metadata.Title}} | ck-train</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css">
+  <link rel="stylesheet" href="/static/vendor/xterm/xterm.min.css">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 
@@ -84,8 +84,8 @@
     </section>
   </main>
 
-  <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js"></script>
+  <script src="/static/vendor/xterm/xterm.js"></script>
+  <script src="/static/vendor/xterm-addon-fit/addon-fit.js"></script>
   <script>
     const challengeId = document.body.dataset.challengeId;
     const statusBox = document.getElementById('status-box');
@@ -158,49 +158,6 @@
         terminalWrite(`[ck-train] Terminal-UI Fehler: ${msg}\n`);
         return false;
       }
-    }
-
-    function loadScript(src) {
-      return new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = src;
-        script.async = true;
-        script.onload = resolve;
-        script.onerror = () => reject(new Error(`Script konnte nicht geladen werden: ${src}`));
-        document.head.appendChild(script);
-      });
-    }
-
-    async function ensureXtermAssets() {
-      if (window.Terminal && window.FitAddon && window.FitAddon.FitAddon) {
-        return true;
-      }
-
-      const fallbackSources = [
-        [
-          'https://unpkg.com/@xterm/xterm@5.5.0/lib/xterm.js',
-          'https://unpkg.com/@xterm/addon-fit@0.10.0/lib/addon-fit.js'
-        ],
-        [
-          'https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js',
-          'https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js'
-        ]
-      ];
-
-      for (const pair of fallbackSources) {
-        try {
-          await loadScript(pair[0]);
-          await loadScript(pair[1]);
-          if (window.Terminal && window.FitAddon && window.FitAddon.FitAddon) {
-            terminalWrite(`[ck-train] xterm Fallback geladen: ${pair[0]}\n`);
-            return true;
-          }
-        } catch (_) {
-          terminalWrite(`[ck-train] xterm Fallback fehlgeschlagen: ${pair[0]}\n`);
-        }
-      }
-
-      return false;
     }
 
     function sendResize() {
@@ -311,18 +268,8 @@
     terminalWrite('[ck-train] JavaScript gestartet. Verbindungsaufbau folgt.\n');
 
     if (!initTerminalUi()) {
-      ensureXtermAssets().then((loaded) => {
-        if (loaded) {
-          initTerminalUi();
-          sendResize();
-          if (socket && socket.readyState === WebSocket.OPEN) {
-            terminalWrite('[ck-train] Terminal-UI nachgeladen.\n');
-          }
-        } else {
-          setTerminalConnectionStatus('Terminal-UI Fehler: xterm nicht ladbar', 'error');
-          terminalWrite('[ck-train] xterm konnte nicht geladen werden, Text-Fallback aktiv.\n');
-        }
-      });
+      setTerminalConnectionStatus('Terminal-UI Fehler: xterm nicht ladbar', 'error');
+      terminalWrite('[ck-train] xterm konnte nicht geladen werden, Text-Fallback aktiv.\n');
     }
     connectTerminal();
 

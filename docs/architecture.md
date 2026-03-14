@@ -48,13 +48,14 @@ xterm.js terminal and a thin UI layer.
 
 ### `cmd/ck-train` — Entry Point
 
-`main.go` parses configuration flags and wires up the server:
+`main.go` reads environment variables and wires up the server:
 
-| Flag | Default | Description |
-|------|---------|-------------|
-| `-addr` | `:8080` | Listen address |
-| `-challenges` | `challenges/` | Path to the challenge directory |
-| `-progress` | `.ck-train-progress.json` | Path to the progress file |
+| Environment variable | Default | Description |
+|----------------------|---------|-------------|
+| `CKTRAIN_ADDR` | `127.0.0.1:8080` | Listen address |
+| `CKTRAIN_CHALLENGES_DIR` | `challenges` | Path to the challenge directory |
+| `CKTRAIN_PROGRESS_FILE` | `.ck-train-progress.json` | Path to the progress file |
+| `CKTRAIN_LOG_LEVEL` | `info` | slog log level (`debug`, `info`, `warn`, `error`) |
 
 ### `internal/app` — HTTP Layer
 
@@ -83,17 +84,19 @@ server process. A WebSocket connection is upgraded and a PTY (`creack/pty`) is
 allocated. The shell is a sandboxed `bash` instance:
 
 - A temporary working directory is created per session.
-- `PATH` is restricted to a custom tool directory that exposes only `kubectl`
-  and `helm` wrappers.
+- `PATH` is restricted to a custom tool directory that exposes wrappers for
+       `kubectl`, `tee`, `ls`, `vim`/`vi` and a blocked `git` shim.
 - The sandbox is cleaned up when the WebSocket connection is closed.
 
-The WebSocket protocol uses JSON messages with a `type` field:
+The WebSocket protocol uses JSON messages from client to server and streams raw
+PTY output back to the browser:
 
 | Type | Direction | Payload |
 |------|-----------|---------|
 | `input` | client → server | `data` (string) |
-| `output` | server → client | `data` (string) |
 | `resize` | client → server | `cols`, `rows` (uint16) |
+
+Server → client output is sent as WebSocket text or binary frames containing the PTY byte stream.
 
 ### `internal/challenges` — Challenge Model
 
@@ -103,8 +106,8 @@ The WebSocket protocol uses JSON messages with a `type` field:
 | `loader.go` | Reads all challenge directories, validates and populates a `Registry` |
 
 The `Registry` provides O(1) lookup by challenge ID. The `Challenge.ResolvePath`
-helper converts relative YAML paths to absolute file system paths using the
-challenge's `BaseDir`.
+helper converts relative YAML paths to validated absolute paths inside the
+challenge's `BaseDir` and rejects path escapes.
 
 ### `internal/kube` — Cluster Interaction
 
@@ -132,11 +135,12 @@ specific evaluator:
 
 Progress is stored as a JSON file on disk. Each entry tracks:
 
-- `status` — `not_started` | `in_progress` | `completed`
-- `startedAt` / `completedAt` timestamps
+- `startedAt`, `lastCheckedAt` and `solvedAt` timestamps
+- `hintLevel` and `solutionViewed`
+- `lastResults` from the most recent verification
 
-The `Store` is load-on-startup / write-on-change with no additional database
-dependency.
+The `Store` is load-on-startup / write-on-change with atomic file replacement
+and no additional database dependency.
 
 ---
 

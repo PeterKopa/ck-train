@@ -57,6 +57,9 @@ func LoadDir(root string) (*Registry, error) {
 
 	byID := make(map[string]Challenge, len(items))
 	for _, item := range items {
+		if _, exists := byID[item.Metadata.ID]; exists {
+			return nil, fmt.Errorf("duplicate challenge id %q", item.Metadata.ID)
+		}
 		byID[item.Metadata.ID] = item
 	}
 
@@ -78,22 +81,81 @@ func validateChallenge(challenge Challenge) error {
 	if challenge.Metadata.ID == "" {
 		return fmt.Errorf("metadata.id is required")
 	}
+	if challenge.BaseDir != "" && challenge.Metadata.ID != filepath.Base(challenge.BaseDir) {
+		return fmt.Errorf("metadata.id %q must match directory name %q", challenge.Metadata.ID, filepath.Base(challenge.BaseDir))
+	}
 	if challenge.Metadata.Title == "" {
 		return fmt.Errorf("metadata.title is required")
+	}
+	if challenge.Spec.Solution.File == "" {
+		return fmt.Errorf("spec.solution.file is required")
 	}
 	if len(challenge.Spec.Checks) == 0 {
 		return fmt.Errorf("spec.checks must not be empty")
 	}
 
+	if err := validateChallengePaths(challenge); err != nil {
+		return err
+	}
+
+	checkIDs := make(map[string]struct{}, len(challenge.Spec.Checks))
 	for _, check := range challenge.Spec.Checks {
 		if check.ID == "" {
 			return fmt.Errorf("check id is required")
 		}
+		if _, exists := checkIDs[check.ID]; exists {
+			return fmt.Errorf("duplicate check id %q", check.ID)
+		}
+		checkIDs[check.ID] = struct{}{}
 		if check.Type == "" {
 			return fmt.Errorf("check %s: type is required", check.ID)
 		}
+		if check.Resource.APIVersion == "" {
+			return fmt.Errorf("check %s: resource apiVersion is required", check.ID)
+		}
 		if check.Resource.Kind == "" || check.Resource.Name == "" {
 			return fmt.Errorf("check %s: resource kind and name are required", check.ID)
+		}
+	}
+
+	return nil
+}
+
+func validateChallengePaths(challenge Challenge) error {
+	paths := []struct {
+		label string
+		path  string
+	}{{label: "spec.solution.file", path: challenge.Spec.Solution.File}}
+
+	for index, hint := range challenge.Spec.Hints {
+		paths = append(paths, struct {
+			label string
+			path  string
+		}{label: fmt.Sprintf("spec.hints[%d].file", index), path: hint.File})
+	}
+
+	for index, path := range challenge.Spec.Setup.Apply {
+		paths = append(paths, struct {
+			label string
+			path  string
+		}{label: fmt.Sprintf("spec.setup.apply[%d]", index), path: path})
+	}
+	for index, path := range challenge.Spec.Reset.Apply {
+		paths = append(paths, struct {
+			label string
+			path  string
+		}{label: fmt.Sprintf("spec.reset.apply[%d]", index), path: path})
+	}
+	for index, path := range challenge.Spec.Reset.Delete {
+		paths = append(paths, struct {
+			label string
+			path  string
+		}{label: fmt.Sprintf("spec.reset.delete[%d]", index), path: path})
+	}
+
+	for _, item := range paths {
+		if _, err := challenge.ResolvePath(item.path); err != nil {
+			return fmt.Errorf("%s: %w", item.label, err)
 		}
 	}
 

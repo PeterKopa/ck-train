@@ -1,1 +1,1 @@
-This directory is reserved for vendored frontend assets (e.g., xterm) when needed.
+This directory contains vendored frontend assets served locally by the embedded app.

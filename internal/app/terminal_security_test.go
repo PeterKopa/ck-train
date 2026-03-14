@@ -9,6 +9,8 @@ import (
 )
 
 func TestTerminalSandbox_RejectsCommonEscapeVectors(t *testing.T) {
+	requireTerminalTools(t, "kubectl", "tee", "ls")
+
 	toolPath, err := buildTerminalToolPath()
 	if err != nil {
 		t.Fatalf("buildTerminalToolPath failed: %v", err)
@@ -193,4 +195,17 @@ func runTerminalSandboxPayload(payload string, rcFile string, sandboxDir string,
 
 func shellSingleQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
+func requireTerminalTools(t *testing.T, tools ...string) {
+	t.Helper()
+	for _, tool := range tools {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("skipping terminal sandbox test because %s is not installed", tool)
+		}
+	}
+
+	if _, _, err := resolveEditorBinary(); err != nil {
+		t.Skipf("skipping terminal sandbox test because no supported editor is installed: %v", err)
+	}
 }

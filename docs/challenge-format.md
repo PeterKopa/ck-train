@@ -21,7 +21,7 @@ challenges/
         └── solution.yaml     # Reference solution manifest
 ```
 
-All paths inside `challenge.yaml` are relative to the challenge directory.
+All paths inside `challenge.yaml` must be relative to the challenge directory and must not escape it.
 
 ---
 
@@ -78,6 +78,8 @@ fields.
 | `type` | string | yes | Check type (see below) |
 | `message` | string | yes | Human-readable description shown in the UI |
 | `resource` | ResourceRef | yes | The Kubernetes object to inspect |
+
+Check IDs must be unique within `spec.checks`.
 
 ### `ResourceRef`
 

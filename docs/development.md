@@ -11,7 +11,7 @@ understand the development workflow, and contribute new features or challenges.
 |------|---------|
 | VS Code | Editor (Dev Containers extension required) |
 | Docker Desktop | Provides the container runtime |
-| Go 1.22+ | Available inside the devcontainer |
+| Go 1.26.1+ | Available inside the devcontainer |
 | `kubectl` | Available inside the devcontainer |
 | `kind` | Available inside the devcontainer |
 | `tilt` | Available inside the devcontainer |
@@ -112,6 +112,8 @@ go test ./...
 The tests in `internal/app/terminal_test.go` and
 `internal/app/terminal_security_test.go` cover the WebSocket terminal sandbox
 (origin validation, path escaping, etc.) and do not require a running cluster.
+The sandbox integration tests skip automatically when required local binaries
+such as `kubectl` or a supported editor are not installed.
 
 ---
 

@@ -60,8 +60,8 @@ POST /api/challenges/{id}/start
 ### Reset a Challenge
 
 Tears down existing cluster state for the challenge (runs `kubectl delete` for
-all reset manifests) and then re-applies the setup manifests, putting the
-cluster back to the initial state.
+all reset manifests) and then re-applies `reset.apply` when present. If
+`reset.apply` is empty, the server falls back to `setup.apply`.
 
 ```
 POST /api/challenges/{id}/reset
@@ -130,7 +130,7 @@ POST /api/challenges/{id}/verify
 
 ### Get a Hint
 
-Returns the raw Markdown content of a specific hint level.
+Returns a JSON wrapper containing the Markdown content of a specific hint level.
 
 ```
 GET /api/challenges/{id}/hints/{level}
@@ -145,11 +145,13 @@ GET /api/challenges/{id}/hints/{level}
 
 **Response — success (`200`)**
 
-```
-Content-Type: text/plain
-
-## Namespace and Deployment
-...Markdown content...
+```json
+{
+  "ok": true,
+  "level": 1,
+  "title": "Namespace und Deployment",
+  "content": "## Namespace und Deployment\n...Markdown content..."
+}
 ```
 
 **Response — error**
@@ -162,7 +164,7 @@ Content-Type: text/plain
 
 ### Get Solution
 
-Returns the YAML content of the reference solution file.
+Returns a JSON wrapper containing the YAML content of the reference solution file.
 
 ```
 GET /api/challenges/{id}/solution
@@ -176,12 +178,11 @@ GET /api/challenges/{id}/solution
 
 **Response — success (`200`)**
 
-```
-Content-Type: text/plain
-
-apiVersion: apps/v1
-kind: Deployment
-...
+```json
+{
+  "ok": true,
+  "content": "apiVersion: apps/v1\nkind: Deployment\n..."
+}
 ```
 
 ---
@@ -198,7 +199,7 @@ Upgrade: websocket
 
 **WebSocket message protocol**
 
-All messages are JSON-encoded.
+Client messages are JSON-encoded. Server output is streamed as raw PTY bytes.
 
 *Client → server:*
 
@@ -212,9 +213,8 @@ All messages are JSON-encoded.
 
 *Server → client:*
 
-```json
-{ "type": "output", "data": "NAME   READY   STATUS\n..." }
-```
+- Binary WebSocket frames containing the PTY output stream.
+- Some startup and error messages may be sent as text frames.
 
 The connection is closed by the server when the shell process exits.
 
@@ -224,7 +224,7 @@ The connection is closed by the server when the shell process exits.
 
 ### Get Cluster Status
 
-Returns whether the kind cluster is reachable and which nodes are ready.
+Returns the computed cluster/tooling status used by the UI.
 
 ```
 GET /api/cluster/status
@@ -235,10 +235,15 @@ GET /api/cluster/status
 ```json
 {
   "ok": true,
-  "reachable": true,
-  "nodes": [
-    { "name": "ck-train-control-plane", "ready": true }
-  ]
+  "status": {
+    "kindClusterName": "ck-train-kind",
+    "kubectlAvailable": true,
+    "kindAvailable": true,
+    "currentContext": "kind-ck-train-kind",
+    "clusterReachable": true,
+    "kindClusterExists": true,
+    "message": ""
+  }
 }
 ```
 
@@ -247,7 +252,6 @@ GET /api/cluster/status
 ```json
 {
   "ok": false,
-  "reachable": false,
   "error": "dial tcp: connection refused"
 }
 ```
@@ -256,7 +260,9 @@ GET /api/cluster/status
 
 ### Create kind Cluster
 
-Creates a new kind cluster named `ck-train`.
+Creates a kind cluster named by `$CKTRAIN_KIND_CLUSTER`.
+If unset, the default is `<repo-directory>-kind` and falls back to `ck-train-kind`.
+When `.devcontainer/kindconfig.yaml` exists, it is used automatically unless `$CKTRAIN_KIND_CONFIG` overrides it.
 
 ```
 POST /api/cluster/kind/create
@@ -265,14 +271,26 @@ POST /api/cluster/kind/create
 **Response**
 
 ```json
-{ "ok": true }
+{
+  "ok": true,
+  "message": "Kind-Cluster \"ck-train-kind\" wurde erstellt",
+  "status": {
+    "kindClusterName": "ck-train-kind",
+    "kubectlAvailable": true,
+    "kindAvailable": true,
+    "currentContext": "kind-ck-train-kind",
+    "clusterReachable": true,
+    "kindClusterExists": true,
+    "message": ""
+  }
+}
 ```
 
 ---
 
 ### Delete kind Cluster
 
-Deletes the `ck-train` kind cluster.
+Deletes the configured kind cluster (`$CKTRAIN_KIND_CLUSTER`).
 
 ```
 POST /api/cluster/kind/delete
@@ -281,7 +299,19 @@ POST /api/cluster/kind/delete
 **Response**
 
 ```json
-{ "ok": true }
+{
+  "ok": true,
+  "message": "Kind-Cluster \"ck-train-kind\" wurde geloescht",
+  "status": {
+    "kindClusterName": "ck-train-kind",
+    "kubectlAvailable": true,
+    "kindAvailable": true,
+    "currentContext": "",
+    "clusterReachable": false,
+    "kindClusterExists": false,
+    "message": ""
+  }
+}
 ```
 
 ---

@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -31,9 +32,22 @@ type Server struct {
 	config         Config
 	templates      *template.Template
 	challenges     *challenges.Registry
-	progress       *progress.Store
-	runner         *kube.Runner
+	progress       progressStore
+	runner         manifestRunner
 	clusterManager *kube.ClusterManager
+}
+
+type progressStore interface {
+	Get(id string) progress.Entry
+	Start(id string) error
+	RecordHint(id string, level int) error
+	RecordSolution(id string) error
+	RecordVerification(id string, results []progress.CheckResult, solved bool) error
+}
+
+type manifestRunner interface {
+	Apply(ctx context.Context, files []string) error
+	Delete(ctx context.Context, files []string) error
 }
 
 type challengeListPageData struct {
@@ -169,7 +183,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.prepareChallenge(r, challenge); err != nil {
+	if err := s.startChallenge(r.Context(), challenge); err != nil {
 		s.writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
@@ -189,7 +203,7 @@ func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.prepareChallenge(r, challenge); err != nil {
+	if err := s.resetChallenge(r.Context(), challenge); err != nil {
 		s.writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
@@ -286,11 +300,38 @@ func (s *Server) handleSolution(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "content": content})
 }
 
-func (s *Server) prepareChallenge(r *http.Request, challenge challenges.Challenge) error {
-	if err := s.runner.Delete(r.Context(), challenge.ResolvePaths(challenge.Spec.Reset.Delete)); err != nil {
+func (s *Server) startChallenge(ctx context.Context, challenge challenges.Challenge) error {
+	setupPaths, err := challenge.ResolvePaths(challenge.Spec.Setup.Apply)
+	if err != nil {
 		return err
 	}
-	if err := s.runner.Apply(r.Context(), challenge.ResolvePaths(challenge.Spec.Setup.Apply)); err != nil {
+
+	if err := s.runner.Apply(ctx, setupPaths); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (s *Server) resetChallenge(ctx context.Context, challenge challenges.Challenge) error {
+	deletePaths, err := challenge.ResolvePaths(challenge.Spec.Reset.Delete)
+	if err != nil {
+		return err
+	}
+	if err := s.runner.Delete(ctx, deletePaths); err != nil {
+		return err
+	}
+
+	applyPaths := challenge.Spec.Reset.Apply
+	if len(applyPaths) == 0 {
+		applyPaths = challenge.Spec.Setup.Apply
+	}
+
+	resolvedApplyPaths, err := challenge.ResolvePaths(applyPaths)
+	if err != nil {
+		return err
+	}
+	if err := s.runner.Apply(ctx, resolvedApplyPaths); err != nil {
 		return err
 	}
 

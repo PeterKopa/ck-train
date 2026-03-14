@@ -175,7 +175,6 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 			slog.Debug("terminal input",
 				"challenge", challenge.Metadata.ID,
 				"bytes", len(msg.Data),
-				"data", formatTerminalInputForLog(msg.Data),
 			)
 			_, _ = ptmx.Write([]byte(msg.Data))
 		case "resize":

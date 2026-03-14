@@ -24,6 +24,7 @@ type ClusterManager struct {
 	kubectlBin      string
 	kindBin         string
 	kindClusterName string
+	kindConfigPath  string
 }
 
 func NewClusterManager() *ClusterManager {
@@ -38,10 +39,19 @@ func NewClusterManager() *ClusterManager {
 		clusterName = "ck-train-kind"
 	}
 
+	kindConfigPath := os.Getenv("CKTRAIN_KIND_CONFIG")
+	if kindConfigPath == "" {
+		defaultConfig := filepath.Join(".devcontainer", "kindconfig.yaml")
+		if _, err := os.Stat(defaultConfig); err == nil {
+			kindConfigPath = defaultConfig
+		}
+	}
+
 	return &ClusterManager{
 		kubectlBin:      "kubectl",
 		kindBin:         "kind",
 		kindClusterName: clusterName,
+		kindConfigPath:  kindConfigPath,
 	}
 }
 
@@ -87,7 +97,11 @@ func (m *ClusterManager) Status(ctx context.Context) (ClusterStatus, error) {
 }
 
 func (m *ClusterManager) CreateKindCluster(ctx context.Context) (string, error) {
-	out, err := runCommand(ctx, m.kindBin, "create", "cluster", "--name", m.kindClusterName)
+	args := []string{"create", "cluster", "--name", m.kindClusterName}
+	if m.kindConfigPath != "" {
+		args = append(args, "--config", m.kindConfigPath)
+	}
+	out, err := runCommand(ctx, m.kindBin, args...)
 	if err != nil {
 		if strings.Contains(err.Error(), "already exists") {
 			return fmt.Sprintf("Kind-Cluster %q existiert bereits", m.kindClusterName), nil
