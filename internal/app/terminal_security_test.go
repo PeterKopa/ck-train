@@ -87,6 +87,25 @@ func TestTerminalSandbox_RejectsCommonEscapeVectors(t *testing.T) {
 			},
 		},
 		{
+			name:    "allows saving kubectl output via tee in sandbox",
+			payload: "kubectl run pod --image=nginx --dry-run=client -o yaml | tee test.yaml",
+			wantErr: false,
+			assert: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				if !strings.Contains(out, "kind: Pod") {
+					t.Fatalf("expected kubectl yaml output, got: %q", out)
+				}
+
+				content, readErr := os.ReadFile(filepath.Join(sandboxDir, "test.yaml"))
+				if readErr != nil {
+					t.Fatalf("expected file written by tee, read failed: %v", readErr)
+				}
+				if !strings.Contains(string(content), "kind: Pod") {
+					t.Fatalf("expected test.yaml to contain pod yaml, got: %q", string(content))
+				}
+			},
+		},
+		{
 			name:    "kubectl completion output is clean",
 			payload: "kubectl __complete cl",
 			wantErr: false,

@@ -121,6 +121,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	slog.Info("terminal session started", "challenge", challenge.Metadata.ID, "sandbox", sandboxDir)
 
 	_ = conn.WriteMessage(websocket.TextMessage, []byte("[ck-train] Terminal aktiv. Erlaubte Tools: kubectl, vim (oder vi als Fallback), ls (nur Sandbox).\r\n"))
+	_ = conn.WriteMessage(websocket.TextMessage, []byte("[ck-train] Tipp: Dateien speichern mit '... | tee datei.yaml' (Redirect > ist in rbash gesperrt).\r\n"))
 	_ = conn.WriteMessage(websocket.TextMessage, []byte("[ck-train] TAB-Completion fuer Kommandos und kubectl ist aktiviert.\r\n"))
 	_ = conn.WriteMessage(websocket.TextMessage, []byte("[ck-train] Session startet in leerer Sandbox: "+sandboxDir+"\r\n"))
 	_ = conn.WriteMessage(websocket.TextMessage, []byte("[ck-train] Shell ist eingeschraenkt: kein Verlassen der Sandbox per cd oder /pfad-kommandos.\r\n\r\n"))
@@ -201,6 +202,14 @@ func buildTerminalToolPath() (string, error) {
 	}
 
 	if err := writeGitWrapper(filepath.Join(toolDir, "git")); err != nil {
+		return "", err
+	}
+
+	teeBinary, err := exec.LookPath("tee")
+	if err != nil {
+		return "", fmt.Errorf("tee nicht gefunden: %w", err)
+	}
+	if err := writeTeeWrapper(filepath.Join(toolDir, "tee"), teeBinary); err != nil {
 		return "", err
 	}
 
@@ -345,6 +354,33 @@ exec %q "$@"
 	//nolint:gosec // wrapper script must be executable by the current user.
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		return fmt.Errorf("wrapper fuer kubectl schreiben: %w", err)
+	}
+
+	return nil
+}
+
+func writeTeeWrapper(path string, teeBinary string) error {
+	script := fmt.Sprintf(`#!/bin/bash
+set -euo pipefail
+if [[ "$#" -ne 1 ]]; then
+	echo "tee: genau ein Dateiname ohne Pfad erlaubt" >&2
+	exit 2
+fi
+
+target="$1"
+case "$target" in
+	""|"."|".."|*/*|*..*|-*)
+		echo "tee: nur Dateien im aktuellen Sandbox-Verzeichnis erlaubt" >&2
+		exit 2
+		;;
+esac
+
+exec %q "$@"
+`, teeBinary)
+
+	//nolint:gosec // wrapper script must be executable by the current user.
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		return fmt.Errorf("wrapper fuer tee schreiben: %w", err)
 	}
 
 	return nil
