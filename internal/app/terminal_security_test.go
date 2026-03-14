@@ -209,7 +209,7 @@ func requireTerminalTools(t *testing.T, tools ...string) {
 		t.Skipf("skipping terminal sandbox test because no supported editor is installed: %v", err)
 	}
 
-	if out, err := exec.Command("kubectl", "cluster-info", "--request-timeout=2s").CombinedOutput(); err != nil { //nolint:gosec
+	if out, err := exec.Command("kubectl", "cluster-info", "--request-timeout=2s").CombinedOutput(); err != nil {
 		t.Skipf("skipping terminal sandbox test because no kubernetes cluster is reachable: %v\n%s", err, out)
 	}
 }
