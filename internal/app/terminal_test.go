@@ -1,0 +1,142 @@
+package app
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestNewTerminalShellCommand_UsesRestrictedBash(t *testing.T) {
+	t.Parallel()
+
+	cmd := newTerminalShellCommand("/tmp/shell.rc", "/tmp/sandbox", "/tmp/tools", "challenge-1")
+
+	if cmd.Path != "/bin/bash" {
+		t.Fatalf("expected /bin/bash, got %q", cmd.Path)
+	}
+
+	wantArgs := []string{"/bin/bash", "--restricted", "--noprofile", "--rcfile", "/tmp/shell.rc", "-i"}
+	if len(cmd.Args) != len(wantArgs) {
+		t.Fatalf("unexpected args length: got %d want %d (%v)", len(cmd.Args), len(wantArgs), cmd.Args)
+	}
+
+	for i := range wantArgs {
+		if cmd.Args[i] != wantArgs[i] {
+			t.Fatalf("arg[%d] mismatch: got %q want %q", i, cmd.Args[i], wantArgs[i])
+		}
+	}
+
+	if cmd.Dir != "/tmp/sandbox" {
+		t.Fatalf("expected sandbox dir %q, got %q", "/tmp/sandbox", cmd.Dir)
+	}
+}
+
+func TestNewTerminalShellCommand_RestrictsPathToToolDir(t *testing.T) {
+	t.Parallel()
+
+	cmd := newTerminalShellCommand("/tmp/shell.rc", "/tmp/sandbox", "/tmp/tools", "challenge-abc")
+
+	pathValue, ok := envLastValue(cmd.Env, "PATH")
+	if !ok {
+		t.Fatalf("PATH not set in shell env")
+	}
+	if pathValue != "/tmp/tools" {
+		t.Fatalf("PATH must only point to tool dir, got %q", pathValue)
+	}
+
+	homeValue, ok := envLastValue(cmd.Env, "HOME")
+	if !ok {
+		t.Fatalf("HOME not set in shell env")
+	}
+	if homeValue != "/tmp/sandbox" {
+		t.Fatalf("expected HOME to sandbox, got %q", homeValue)
+	}
+
+	termProgramValue, ok := envLastValue(cmd.Env, "TERM_PROGRAM")
+	if !ok {
+		t.Fatalf("TERM_PROGRAM not set in shell env")
+	}
+	if termProgramValue != "ck-train" {
+		t.Fatalf("expected TERM_PROGRAM override, got %q", termProgramValue)
+	}
+
+	kubectlActiveHelpValue, ok := envLastValue(cmd.Env, "KUBECTL_ACTIVE_HELP")
+	if !ok {
+		t.Fatalf("KUBECTL_ACTIVE_HELP not set in shell env")
+	}
+	if kubectlActiveHelpValue != "0" {
+		t.Fatalf("expected KUBECTL_ACTIVE_HELP=0, got %q", kubectlActiveHelpValue)
+	}
+
+	challengeValue, ok := envLastValue(cmd.Env, "CK_TRAIN_CHALLENGE_ID")
+	if !ok {
+		t.Fatalf("CK_TRAIN_CHALLENGE_ID not set in shell env")
+	}
+	if challengeValue != "challenge-abc" {
+		t.Fatalf("unexpected challenge id env: got %q", challengeValue)
+	}
+}
+
+func TestFormatTerminalInputForLog_EscapesControlChars(t *testing.T) {
+	t.Parallel()
+
+	got := formatTerminalInputForLog("ls\n\x1b[31mboom\x1b[0m\t")
+
+	if !strings.HasPrefix(got, "\"") || !strings.HasSuffix(got, "\"") {
+		t.Fatalf("expected quoted value, got %q", got)
+	}
+	if !strings.Contains(got, `\n`) {
+		t.Fatalf("expected newline to be escaped, got %q", got)
+	}
+	if !strings.Contains(got, `\t`) {
+		t.Fatalf("expected tab to be escaped, got %q", got)
+	}
+	if !strings.Contains(got, `\x1b`) {
+		t.Fatalf("expected ANSI escape to be escaped, got %q", got)
+	}
+}
+
+func TestSanitizeKubectlCompletionScript_RemovesForbiddenRedirects(t *testing.T) {
+	t.Parallel()
+
+	input := strings.Join([]string{
+		"if declare -F _init_completion >/dev/null 2>&1; then",
+		"  _init_completion -n =: || return",
+		"fi",
+		"if (x=${PS1@P}) 2> /dev/null; then",
+		"  true",
+		"fi",
+		"pushd \"$subdir\" >/dev/null 2>&1 && _filedir -d && popd >/dev/null 2>&1 || return",
+	}, "\n")
+
+	got := sanitizeKubectlCompletionScript(input)
+
+	forbidden := []string{
+		">/dev/null",
+		"> /dev/null",
+		"2>/dev/null",
+		"2> /dev/null",
+	}
+	for _, token := range forbidden {
+		if strings.Contains(got, token) {
+			t.Fatalf("forbidden redirect %q still present: %q", token, got)
+		}
+	}
+
+	if strings.Contains(got, "& ||") {
+		t.Fatalf("invalid syntax artifact produced by sanitizer: %q", got)
+	}
+}
+
+func envLastValue(env []string, key string) (string, bool) {
+	prefix := key + "="
+	value := ""
+	found := false
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			value = strings.TrimPrefix(entry, prefix)
+			found = true
+		}
+	}
+
+	return value, found
+}
