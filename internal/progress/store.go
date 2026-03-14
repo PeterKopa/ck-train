@@ -143,5 +143,5 @@ func (s *Store) saveLocked() error {
 		return err
 	}
 
-	return os.WriteFile(s.path, content, 0o644)
+	return os.WriteFile(s.path, content, 0o600)
 }

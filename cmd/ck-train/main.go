@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/PeterKopa/ck-train/internal/app"
 )
@@ -25,7 +26,16 @@ func main() {
 	}
 
 	slog.Info("ck-train listening", "addr", config.Address)
-	if err := http.ListenAndServe(config.Address, server.Routes()); err != nil {
+	httpServer := &http.Server{
+		Addr:              config.Address,
+		Handler:           server.Routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	if err := httpServer.ListenAndServe(); err != nil {
 		log.Fatalf("server stopped: %v", err)
 	}
 }

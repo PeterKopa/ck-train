@@ -28,6 +28,7 @@ func LoadDir(root string) (*Registry, error) {
 			return nil
 		}
 
+		//nolint:gosec // path comes from filepath.WalkDir under trusted local challenge root.
 		content, err := os.ReadFile(path)
 		if err != nil {
 			return err

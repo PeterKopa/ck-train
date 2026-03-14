@@ -55,3 +55,10 @@ local_resource(
     auto_init=False,
     trigger_mode=TRIGGER_MODE_MANUAL,
 )
+
+local_resource(
+    'checks',
+    cmd='make check',
+    auto_init=False,
+    trigger_mode=TRIGGER_MODE_MANUAL,
+)

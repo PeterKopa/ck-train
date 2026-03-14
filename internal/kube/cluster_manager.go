@@ -117,6 +117,7 @@ func (m *ClusterManager) DeleteKindCluster(ctx context.Context) (string, error) 
 }
 
 func runCommand(ctx context.Context, bin string, args ...string) (string, error) {
+	// #nosec G204 -- command and args are controlled by the application, not raw user input.
 	cmd := exec.CommandContext(ctx, bin, args...)
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer

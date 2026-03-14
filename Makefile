@@ -7,6 +7,8 @@ KIND_CLUSTER_NAME ?= $(or $(CKTRAIN_KIND_CLUSTER),$(notdir $(CURDIR))-kind)
 help:
 	@echo "Verfuegbare Targets:"
 	@echo "  make run               - startet ck-train lokal"
+	@echo "  make check             - fuehrt lint, test, vuln-check aus"
+	@echo "  make tilt-check        - prueft Tilt Installation/Setup"
 	@echo "  make cluster-info      - zeigt kubectl cluster-info"
 	@echo "  make get-nodes         - zeigt Nodes"
 	@echo "  make kind-create       - erstellt Kind Cluster ($(KIND_CLUSTER_NAME))"
@@ -59,3 +61,18 @@ cluster-health:
 .PHONY: tilt-up
 tilt-up:
 	tilt up
+
+.PHONY: check
+check:
+	@echo "[check] golangci-lint"
+	golangci-lint run ./...
+	@echo "[check] go test"
+	go test ./...
+	@echo "[check] govulncheck"
+	govulncheck ./...
+	@echo "[check] OK"
+
+.PHONY: tilt-check
+tilt-check:
+	@echo "[tilt] doctor"
+	tilt doctor

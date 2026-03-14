@@ -36,6 +36,7 @@ func (r *Runner) Delete(ctx context.Context, files []string) error {
 }
 
 func (r *Runner) run(ctx context.Context, args ...string) error {
+	// #nosec G204 -- args are assembled by trusted code paths for kubectl operations.
 	cmd := exec.CommandContext(ctx, r.kubectlBin, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
