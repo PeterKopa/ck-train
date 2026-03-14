@@ -1,92 +1,92 @@
 # ck-train
 
-`ck-train` ist ein lokaler Kubernetes Exam Trainer fuer CKA- und CKAD-nahe Aufgaben. Statt Wissensfragen bekommst du echte Cluster-Labs gegen einen Kind-Cluster. Jede Challenge hat:
+`ck-train` is a local Kubernetes exam trainer for CKA- and CKAD-style tasks. Instead of knowledge quizzes you get real cluster labs against a kind cluster. Each challenge has:
 
-- einen Startzustand
-- eine Aufgabenbeschreibung
-- mehrere Hinweise
-- eine Referenzloesung
-- eine deklarative Verifikation gegen den Clusterzustand
+- an initial cluster state
+- a task description
+- multiple hints
+- a reference solution
+- declarative verification against the live cluster state
 
-Der Fokus liegt auf Erweiterbarkeit: Neue Aufgaben sollen als Datenpakete hinzugefuegt werden koennen, ohne dass der Go-Code fuer jede einzelne Challenge angepasst werden muss.
+The focus is on extensibility: new challenges can be added as data packages without changing any Go code.
 
-## Architektur
+## Architecture
 
-Die Anwendung ist absichtlich Go-zentriert gehalten:
+The application is intentionally Go-centric:
 
-- `cmd/ck-train`: Startpunkt fuer den lokalen Webserver
-- `internal/challenges`: Laden und Validieren von YAML-basierten Challenge-Paketen
-- `internal/kube`: Setup-, Reset- und Verifikationslogik gegen Kubernetes
-- `internal/progress`: lokale Fortschrittsspeicherung in JSON
-- `challenges/`: Aufgabenkatalog mit setup, hints und solution pro Challenge
+- `cmd/ck-train`: entry point for the local web server
+- `internal/challenges`: loading and validating YAML-based challenge packages
+- `internal/kube`: setup, reset, and verification logic against Kubernetes
+- `internal/progress`: local progress persistence in JSON
+- `challenges/`: challenge catalogue with setup, hints, and solution per challenge
 
-Der aktuelle MVP nutzt:
+The current MVP uses:
 
-- Go fuer Backend und Webserver
-- HTML-Templates plus leichtes JavaScript statt Node-Frontend
-- `kubectl` fuer Setup und Reset
-- `client-go` fuer die Verifikation
-- Kind als Zielcluster
+- Go for backend and web server
+- HTML templates with minimal JavaScript instead of a Node frontend
+- `kubectl` for setup and reset
+- `client-go` for verification
+- kind as the target cluster
 
-## Devcontainer auf macOS
+## Dev Container (macOS)
 
-Das Setup ist fuer lokale Entwicklung mit VS Code auf macOS gedacht.
+The setup is designed for local development with VS Code on macOS.
 
-Voraussetzungen:
+Prerequisites:
 
-1. Docker Desktop ist installiert und laeuft.
-2. VS Code hat die Dev Containers Extension.
-3. Das Repo wird in einem Devcontainer geoeffnet.
+1. Docker Desktop is installed and running.
+2. VS Code has the Dev Containers extension.
+3. The repository is opened inside a devcontainer.
 
-Der Devcontainer basiert auf einem eigenen Dockerfile mit dem Microsoft Go Devcontainer Image als Basis.
+The devcontainer is based on a custom Dockerfile using the Microsoft Go devcontainer image.
 
-`kubectl` und `kind` werden direkt waehrend des Image-Builds ueber Homebrew installiert. Dadurch spart ein Rebuild Zeit, weil die Tools nicht erst in `postCreate` nachinstalliert werden muessen.
+`kubectl` and `kind` are installed during the image build via Homebrew, so a rebuild does not need to reinstall them in `postCreate`.
 
-Fuer den Cluster nutzt der Devcontainer `docker-in-docker`. Das heisst:
+The devcontainer uses docker-in-docker:
 
-- der Docker-Daemon laeuft im Devcontainer
-- `kind` erzeugt seinen Cluster innerhalb dieses Devcontainers
-- der Cluster ist vom Host isoliert
-- ein Rebuild des Devcontainers setzt auch den Cluster sauber zurueck
+- the Docker daemon runs inside the devcontainer
+- `kind` creates its cluster within that daemon
+- the cluster is isolated from the host
+- rebuilding the devcontainer cleanly resets the cluster too
 
-Die Docker-Feature-Konfiguration ist bewusst schlank gehalten und nutzt Moby plus Buildx und Compose-Switch, ohne zusaetzliche Git-Features oder hostgebundene Docker-Sockets.
+The Docker feature configuration is intentionally slim: Moby with Buildx and Compose-Switch, no extra Git features or host-bound Docker sockets.
 
-Das Setup bringt mit:
+Tools available inside the container:
 
 - Go
 - Homebrew
-- isolierten Docker-Daemon im Devcontainer
+- isolated Docker daemon
 - `kubectl`
 - `kind`
 - `tilt`
 
-Homebrew ist im Container direkt verfuegbar und kann fuer weitere CLI-Tools genutzt werden.
+Homebrew is available directly and can be used to install additional CLI tools.
 
-Nach dem Oeffnen im Container kannst du einen Cluster anlegen:
+After opening in the container, create a cluster:
 
 ```bash
 kind create cluster --name ck-train
 ```
 
-Danach startest du die App mit:
+Then start the app:
 
 ```bash
 go run ./cmd/ck-train
 ```
 
-Fuer die taegliche Steuerung nutze primaer Tilt:
+For day-to-day control, prefer Tilt:
 
 ```bash
 tilt up
 ```
 
-Im `Tiltfile` ist der Ablauf vorkonfiguriert:
+The `Tiltfile` pre-configures the workflow:
 
-- `cluster-health` laeuft beim Start automatisch
-- `ck-train-server` startet erst nach erfolgreichem Health-Check
-- manuelle Helper-Resources: `cluster-info`, `kind-create`, `kind-delete`, `kubectl-get-nodes`
+- `cluster-health` runs automatically on startup
+- `ck-train-server` starts only after a successful health check
+- manual helper resources: `cluster-info`, `kind-create`, `kind-delete`, `kubectl-get-nodes`
 
-Das `Makefile` bleibt als optionaler CLI-Fallback erhalten:
+The `Makefile` is available as an optional CLI fallback:
 
 - `make cluster-info`
 - `make kind-create`
@@ -94,35 +94,35 @@ Das `Makefile` bleibt als optionaler CLI-Fallback erhalten:
 - `make get-nodes`
 - `make cluster-health`
 
-Die Health-Pruefung liefert eine Kurzdiagnose fuer Context, API-Erreichbarkeit und Node-Ready-Status.
+The health check provides a quick diagnosis of the context, API reachability, and node-ready status.
 
-Die Weboberflaeche ist dann unter `http://localhost:8080` erreichbar.
+The web interface is available at `http://localhost:8080`.
 
-Hinweis zur Isolation:
+Note on isolation:
 
-- Der `kind`-Cluster lebt nur im Devcontainer.
-- Auf deinem macOS-Host siehst du diesen Cluster nicht als normalen Host-Cluster.
-- Wenn der Cluster kaputt ist, kannst du den Devcontainer neu bauen und damit sauber neu starten.
+- The `kind` cluster lives only inside the devcontainer.
+- On your macOS host you will not see this cluster as a normal host cluster.
+- If the cluster breaks, rebuild the devcontainer for a clean restart.
 
-## Lokale Entwicklung ohne Devcontainer
+## Local Development without Dev Container
 
-Wenn du lieber direkt auf deinem macOS arbeitest, brauchst du lokal:
+If you prefer to work directly on macOS, you need:
 
 - Go 1.24+
 - `kubectl`
 - `kind`
 - Docker Desktop
 
-Dann gilt derselbe Ablauf:
+The same workflow applies:
 
 ```bash
 kind create cluster --name ck-train
 go run ./cmd/ck-train
 ```
 
-## Challenge-Format
+## Challenge Format
 
-Jede Challenge liegt in einem eigenen Verzeichnis, zum Beispiel:
+Each challenge lives in its own directory, for example:
 
 ```text
 challenges/basic-workload/
@@ -132,9 +132,9 @@ challenges/basic-workload/
 	solution/
 ```
 
-Die Datei `challenge.yaml` beschreibt Metadaten, Setup, Reset, Hinweise, Loesung und die Verifikationsregeln.
+`challenge.yaml` describes metadata, setup, reset, hints, the reference solution, and verification rules.
 
-Beispielhafte Check-Typen im MVP:
+Check types available in the current MVP:
 
 - `resource_exists`
 - `field_equals`
@@ -142,31 +142,42 @@ Beispielhafte Check-Typen im MVP:
 - `deployment_available`
 - `service_port`
 
-Damit lassen sich viele Standardaufgaben aus CKA und CKAD schon deklarativ abbilden. Fuer komplexere Labs kann die Verifier-Engine spaeter um weitere Check-Typen erweitert werden.
+These cover a wide range of standard CKA and CKAD tasks declaratively. The verifier engine can be extended with additional check types for more complex labs.
 
-## Neue Aufgaben hinzufuegen
+See [docs/challenge-format.md](docs/challenge-format.md) for the full schema reference.
 
-Der gewollte Workflow ist datengetrieben:
+## Adding New Challenges
 
-1. Neues Verzeichnis unter `challenges/` anlegen.
-2. `challenge.yaml` mit Metadaten und Checks erstellen.
-3. Setup-Manifeste, Hinweise und Referenzloesung hinzufuegen.
-4. App starten und die neue Challenge im UI pruefen.
+The intended workflow is data-driven:
 
-Solange die Aufgabe mit vorhandenen Check-Typen beschrieben werden kann, ist keine Aenderung am Go-Code noetig.
+1. Create a new directory under `challenges/`.
+2. Write `challenge.yaml` with metadata and checks.
+3. Add setup manifests, hints, and a reference solution.
+4. Start the app and verify the new challenge in the UI.
 
-## Aktueller Stand
+As long as the task can be described with existing check types, no Go code changes are required.
 
-Der aktuelle MVP enthaelt bereits:
+## Current State
 
-- eine lauffaehige Weboberflaeche
-- Fortschrittsspeicherung lokal in `.ck-train-progress.json`
-- eine erste Beispiel-Challenge `basic-workload`
-- Starten, Reset, Verifikation, Hinweise und Loesung
+The current MVP already includes:
 
-## Naechste sinnvolle Ausbaustufen
+- a working web interface
+- local progress persistence in `.ck-train-progress.json`
+- a first example challenge `basic-workload`
+- start, reset, verification, hints, and solution flow
 
-1. Mehr Check-Typen fuer RBAC, Probes, ConfigMaps, Ingress und Troubleshooting.
-2. Mehrere Challenge-Sets fuer CKA und CKAD.
-3. Optionaler Cluster-Adapter, damit spaeter neben Kind auch andere Cluster-Targets funktionieren.
-4. Import und Export von Fortschritt und eigenem Challenge-Katalog.
+## Planned Next Steps
+
+1. More check types for RBAC, probes, ConfigMaps, Ingress, and troubleshooting.
+2. Multiple challenge sets for CKA and CKAD.
+3. An optional cluster adapter so that targets beyond kind can be supported later.
+4. Import and export of progress and custom challenge catalogues.
+
+## Documentation
+
+| Document | Description |
+|----------|-------------|
+| [docs/architecture.md](docs/architecture.md) | System architecture, module overview, data flow |
+| [docs/api.md](docs/api.md) | Full HTTP API reference |
+| [docs/challenge-format.md](docs/challenge-format.md) | Challenge YAML schema and check type reference |
+| [docs/development.md](docs/development.md) | Dev setup, workflow, extending the verifier |

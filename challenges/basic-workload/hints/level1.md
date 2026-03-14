@@ -1,8 +1,8 @@
-Arbeite zuerst mit einem Namespace und einem Deployment.
+Start with the Namespace and the Deployment.
 
-Hilfreiche Reihenfolge:
-- Namespace pruefen oder anlegen
-- Deployment mit 3 Replicas erzeugen
-- Containername explizit auf web setzen
+A helpful order:
+- check or create the Namespace
+- create a Deployment with 3 replicas
+- explicitly set the container name to `web`
 
-Wenn du schnell iterieren willst, ist `kubectl create deployment` plus `kubectl set` oder ein kurzes YAML-Manifest oft am schnellsten.
+For quick iteration, `kubectl create deployment` combined with `kubectl set` or a short YAML manifest is usually the fastest approach.
