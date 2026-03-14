@@ -121,7 +121,7 @@ func (c Challenge) HintContent(index int) (Hint, string, error) {
 	if err != nil {
 		return Hint{}, "", err
 	}
-	content, err := os.ReadFile(resolvedPath)
+	content, err := os.ReadFile(resolvedPath) //nolint:gosec // path validated by ResolvePath
 	if err != nil {
 		return Hint{}, "", err
 	}
@@ -134,7 +134,7 @@ func (c Challenge) SolutionContent() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	content, err := os.ReadFile(resolvedPath)
+	content, err := os.ReadFile(resolvedPath) //nolint:gosec // path validated by ResolvePath
 	if err != nil {
 		return "", err
 	}

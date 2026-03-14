@@ -22,7 +22,7 @@ func TestStoreStartWritesValidJSONAtomically(t *testing.T) {
 		t.Fatalf("Start failed: %v", err)
 	}
 
-	content, err := os.ReadFile(storePath)
+	content, err := os.ReadFile(storePath) //nolint:gosec // test-controlled path
 	if err != nil {
 		t.Fatalf("read store file failed: %v", err)
 	}

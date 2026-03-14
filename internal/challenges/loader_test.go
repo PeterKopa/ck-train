@@ -12,7 +12,7 @@ func TestLoadDirRejectsEscapingPaths(t *testing.T) {
 
 	root := t.TempDir()
 	challengeDir := filepath.Join(root, "bad")
-	if err := os.MkdirAll(challengeDir, 0o755); err != nil {
+	if err := os.MkdirAll(challengeDir, 0o750); err != nil {
 		t.Fatalf("mkdir challenge dir: %v", err)
 	}
 
@@ -79,7 +79,7 @@ func TestLoadDirRejectsDuplicateCheckIDs(t *testing.T) {
 
 	root := t.TempDir()
 	challengeDir := filepath.Join(root, "dup-check")
-	if err := os.MkdirAll(filepath.Join(challengeDir, "solution"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(challengeDir, "solution"), 0o750); err != nil {
 		t.Fatalf("mkdir challenge dir: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(challengeDir, "solution", "solution.yaml"), []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: default\n"), 0o600); err != nil {
@@ -133,7 +133,7 @@ spec:
 
 func writeChallengeFixture(t *testing.T, dir string, id string, checkID string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Join(dir, "solution"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "solution"), 0o750); err != nil {
 		t.Fatalf("mkdir fixture dir: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "solution", "solution.yaml"), []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: default\n"), 0o600); err != nil {

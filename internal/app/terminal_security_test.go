@@ -98,7 +98,7 @@ func TestTerminalSandbox_RejectsCommonEscapeVectors(t *testing.T) {
 					t.Fatalf("expected kubectl yaml output, got: %q", out)
 				}
 
-				content, readErr := os.ReadFile(filepath.Join(sandboxDir, "test.yaml"))
+				content, readErr := os.ReadFile(filepath.Join(sandboxDir, "test.yaml")) //nolint:gosec // test-controlled path
 				if readErr != nil {
 					t.Fatalf("expected file written by tee, read failed: %v", readErr)
 				}
@@ -178,7 +178,7 @@ func TestTerminalSandbox_RejectsCommonEscapeVectors(t *testing.T) {
 
 func runTerminalSandboxPayload(payload string, rcFile string, sandboxDir string, toolPath string) (string, error) {
 	command := ". " + shellSingleQuote(rcFile) + "; " + payload
-	cmd := exec.Command("/bin/bash", "--restricted", "--noprofile", "--norc", "-c", command)
+	cmd := exec.Command("/bin/bash", "--restricted", "--noprofile", "--norc", "-c", command) //nolint:gosec // intentional sandbox test
 	cmd.Dir = sandboxDir
 	cmd.Env = append(os.Environ(),
 		"PATH="+toolPath,
@@ -207,5 +207,9 @@ func requireTerminalTools(t *testing.T, tools ...string) {
 
 	if _, _, err := resolveEditorBinary(); err != nil {
 		t.Skipf("skipping terminal sandbox test because no supported editor is installed: %v", err)
+	}
+
+	if out, err := exec.Command("kubectl", "cluster-info", "--request-timeout=2s").CombinedOutput(); err != nil { //nolint:gosec
+		t.Skipf("skipping terminal sandbox test because no kubernetes cluster is reachable: %v\n%s", err, out)
 	}
 }

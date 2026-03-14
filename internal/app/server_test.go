@@ -83,7 +83,7 @@ func (f *fakeRunner) Delete(_ context.Context, files []string) error {
 
 func writeServerFixtureFile(t *testing.T, path string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatalf("mkdir fixture dir: %v", err)
 	}
 	if err := os.WriteFile(path, []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: test\n"), 0o600); err != nil {
