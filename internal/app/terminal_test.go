@@ -157,6 +157,27 @@ func TestTerminalUpgraderRejectsLoopbackOriginWithDifferentPort(t *testing.T) {
 	}
 }
 
+func TestTerminalUpgraderRejectsLoopbackOriginWithDifferentScheme(t *testing.T) {
+	t.Parallel()
+
+	req := httptest.NewRequest("GET", "http://127.0.0.1:8080/api/challenges/test/terminal", nil)
+	req.Header.Set("Origin", "https://localhost:8080")
+	if terminalUpgrader.CheckOrigin(req) {
+		t.Fatalf("expected loopback origin with different scheme to be rejected")
+	}
+}
+
+func TestTerminalUpgraderRejectsNonLoopbackHost(t *testing.T) {
+	t.Parallel()
+
+	req := httptest.NewRequest("GET", "http://example.test:8080/api/challenges/test/terminal", nil)
+	req.Host = "example.test:8080"
+	req.Header.Set("Origin", "http://example.test:8080")
+	if terminalUpgrader.CheckOrigin(req) {
+		t.Fatalf("expected non-loopback host to be rejected")
+	}
+}
+
 func envLastValue(env []string, key string) (string, bool) {
 	prefix := key + "="
 	value := ""

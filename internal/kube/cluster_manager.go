@@ -10,6 +10,8 @@ import (
 	"strings"
 )
 
+const fallbackKindClusterName = "ck-train-kind"
+
 type ClusterStatus struct {
 	KindClusterName   string `json:"kindClusterName"`
 	KubectlAvailable  bool   `json:"kubectlAvailable"`
@@ -32,11 +34,11 @@ func NewClusterManager() *ClusterManager {
 	if clusterName == "" {
 		cwd, err := os.Getwd()
 		if err == nil {
-			clusterName = filepath.Base(cwd) + "-kind"
+			clusterName = defaultKindClusterName(cwd)
 		}
 	}
 	if clusterName == "" {
-		clusterName = "ck-train-kind"
+		clusterName = fallbackKindClusterName
 	}
 
 	kindConfigPath := os.Getenv("CKTRAIN_KIND_CONFIG")
@@ -53,6 +55,14 @@ func NewClusterManager() *ClusterManager {
 		kindClusterName: clusterName,
 		kindConfigPath:  kindConfigPath,
 	}
+}
+
+func defaultKindClusterName(cwd string) string {
+	base := strings.TrimSpace(filepath.Base(cwd))
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return ""
+	}
+	return base + "-kind"
 }
 
 func (m *ClusterManager) Status(ctx context.Context) (ClusterStatus, error) {
@@ -118,7 +128,7 @@ func (m *ClusterManager) CreateKindCluster(ctx context.Context) (string, error) 
 func (m *ClusterManager) DeleteKindCluster(ctx context.Context) (string, error) {
 	out, err := runCommand(ctx, m.kindBin, "delete", "cluster", "--name", m.kindClusterName)
 	if err != nil {
-		if strings.Contains(err.Error(), "No kind clusters found") || strings.Contains(err.Error(), "not found") {
+		if isKindClusterAlreadyRemoved(err) {
 			return fmt.Sprintf("Kind-Cluster %q ist bereits entfernt", m.kindClusterName), nil
 		}
 		return "", err
@@ -128,6 +138,13 @@ func (m *ClusterManager) DeleteKindCluster(ctx context.Context) (string, error) 
 		return fmt.Sprintf("Kind-Cluster %q wurde geloescht", m.kindClusterName), nil
 	}
 	return strings.TrimSpace(out), nil
+}
+
+func isKindClusterAlreadyRemoved(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "no kind clusters found")
 }
 
 func runCommand(ctx context.Context, bin string, args ...string) (string, error) {

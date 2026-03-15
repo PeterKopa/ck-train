@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"html/template"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -132,6 +133,126 @@ func TestChallengeTemplateRendersHintActionsFromSpec(t *testing.T) {
 
 	if !reflect.DeepEqual(seen, expected) {
 		t.Fatalf("unexpected rendered hint buttons: got %#v want %#v", seen, expected)
+	}
+}
+
+func TestSameOriginMutationMiddlewareRejectsEmptyOriginForPost(t *testing.T) {
+	t.Parallel()
+
+	handler := sameOriginMutationMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/challenges/test/start", nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("unexpected status: got %d want %d", recorder.Code, http.StatusForbidden)
+	}
+	if !strings.Contains(recorder.Body.String(), "trusted same-origin request required") {
+		t.Fatalf("unexpected body: %s", recorder.Body.String())
+	}
+}
+
+func TestSameOriginMutationMiddlewareAllowsLoopbackOriginForPost(t *testing.T) {
+	t.Parallel()
+
+	handler := sameOriginMutationMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/challenges/test/start", nil)
+	req.Header.Set("Origin", "http://localhost:8080")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("unexpected status: got %d want %d", recorder.Code, http.StatusNoContent)
+	}
+}
+
+func TestSameOriginMutationMiddlewareAllowsSameOriginRefererForPost(t *testing.T) {
+	t.Parallel()
+
+	handler := sameOriginMutationMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/challenges/test/start", nil)
+	req.Header.Set("Referer", "http://127.0.0.1:8080/challenges/basic-workload")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("unexpected status: got %d want %d", recorder.Code, http.StatusNoContent)
+	}
+}
+
+func TestSameOriginMutationMiddlewareRejectsEmptyOriginForHintGet(t *testing.T) {
+	t.Parallel()
+
+	handler := sameOriginMutationMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/api/challenges/test/hints/1", nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("unexpected status: got %d want %d", recorder.Code, http.StatusForbidden)
+	}
+}
+
+func TestSameOriginMutationMiddlewareAllowsOrdinaryGetWithoutOrigin(t *testing.T) {
+	t.Parallel()
+
+	handler := sameOriginMutationMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/challenges", nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("unexpected status: got %d want %d", recorder.Code, http.StatusNoContent)
+	}
+}
+
+func TestSameOriginMutationMiddlewareRejectsDifferentScheme(t *testing.T) {
+	t.Parallel()
+
+	handler := sameOriginMutationMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/api/challenges/test/solution", nil)
+	req.Header.Set("Origin", "https://127.0.0.1:8080")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("unexpected status: got %d want %d", recorder.Code, http.StatusForbidden)
+	}
+}
+
+func TestSameOriginMutationMiddlewareRejectsNonLoopbackHost(t *testing.T) {
+	t.Parallel()
+
+	handler := sameOriginMutationMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "http://example.test:8080/api/challenges/test/start", nil)
+	req.Host = "example.test:8080"
+	req.Header.Set("Origin", "http://example.test:8080")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("unexpected status: got %d want %d", recorder.Code, http.StatusForbidden)
 	}
 }
 

@@ -40,6 +40,7 @@ type Server struct {
 type progressStore interface {
 	Get(id string) progress.Entry
 	Start(id string) error
+	RecordReset(id string) error
 	RecordHint(id string, level int) error
 	RecordSolution(id string) error
 	RecordVerification(id string, results []progress.CheckResult, solved bool) error
@@ -110,7 +111,7 @@ func (s *Server) Routes() http.Handler {
 		mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
 	}
 
-	return loggingMiddleware(mux)
+	return loggingMiddleware(sameOriginMutationMiddleware(mux))
 }
 
 // loggingMiddleware protokolliert jede HTTP-Anfrage mit Methode, Pfad, Status und Dauer.
@@ -188,7 +189,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.progress.Start(challenge.Metadata.ID); err != nil {
+	if err := s.progress.RecordReset(challenge.Metadata.ID); err != nil {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}

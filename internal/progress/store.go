@@ -74,6 +74,20 @@ func (s *Store) Start(id string) error {
 	return s.saveLocked()
 }
 
+func (s *Store) RecordReset(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().UTC()
+	entry := s.state.Entries[id]
+	entry.StartedAt = &now
+	entry.LastCheckedAt = nil
+	entry.LastResults = nil
+	s.state.Entries[id] = entry
+
+	return s.saveLocked()
+}
+
 func (s *Store) RecordHint(id string, level int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

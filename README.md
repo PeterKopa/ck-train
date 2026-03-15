@@ -96,7 +96,7 @@ The `Makefile` is available as an optional CLI fallback:
 
 The health check provides a quick diagnosis of the context, API reachability, and node-ready status.
 
-The web interface is available at `http://127.0.0.1:8080` by default. Override the bind address with `CKTRAIN_ADDR` if you intentionally want remote access.
+The web interface is available at `http://127.0.0.1:8080` by default. `CKTRAIN_ADDR` may be used to change the loopback host or port, but non-loopback bind addresses are rejected intentionally.
 
 Note on isolation:
 

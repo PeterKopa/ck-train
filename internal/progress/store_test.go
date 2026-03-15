@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStoreStartWritesValidJSONAtomically(t *testing.T) {
@@ -55,5 +56,64 @@ func TestNewStoreFailsOnInvalidJSON(t *testing.T) {
 	_, err := NewStore(storePath)
 	if err == nil || !strings.Contains(err.Error(), "unexpected end of JSON input") {
 		t.Fatalf("expected invalid JSON error, got %v", err)
+	}
+}
+
+func TestStoreRecordResetPreservesProgressFlags(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	storePath := filepath.Join(root, "progress.json")
+	store, err := NewStore(storePath)
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+
+	if err := store.Start("basic-workload"); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	if err := store.RecordHint("basic-workload", 2); err != nil {
+		t.Fatalf("RecordHint failed: %v", err)
+	}
+	if err := store.RecordSolution("basic-workload"); err != nil {
+		t.Fatalf("RecordSolution failed: %v", err)
+	}
+	if err := store.RecordVerification("basic-workload", []CheckResult{{ID: "check", Passed: false}}, true); err != nil {
+		t.Fatalf("RecordVerification failed: %v", err)
+	}
+
+	before := store.Get("basic-workload")
+	if before.StartedAt == nil || before.SolvedAt == nil || before.LastCheckedAt == nil {
+		t.Fatalf("expected progress fields before reset, got %#v", before)
+	}
+	startedBefore := *before.StartedAt
+	solvedBefore := *before.SolvedAt
+
+	time.Sleep(2 * time.Millisecond)
+	if err := store.RecordReset("basic-workload"); err != nil {
+		t.Fatalf("RecordReset failed: %v", err)
+	}
+
+	after := store.Get("basic-workload")
+	if after.StartedAt == nil {
+		t.Fatalf("expected StartedAt to be set after reset")
+	}
+	if !after.StartedAt.After(startedBefore) {
+		t.Fatalf("expected StartedAt to be updated on reset")
+	}
+	if after.SolvedAt == nil || !after.SolvedAt.Equal(solvedBefore) {
+		t.Fatalf("expected SolvedAt to be preserved, got %#v", after.SolvedAt)
+	}
+	if after.HintLevel != 2 {
+		t.Fatalf("expected HintLevel to be preserved, got %d", after.HintLevel)
+	}
+	if !after.SolutionViewed {
+		t.Fatalf("expected SolutionViewed to be preserved")
+	}
+	if after.LastCheckedAt != nil {
+		t.Fatalf("expected LastCheckedAt to be cleared, got %#v", after.LastCheckedAt)
+	}
+	if len(after.LastResults) != 0 {
+		t.Fatalf("expected LastResults to be cleared, got %#v", after.LastResults)
 	}
 }

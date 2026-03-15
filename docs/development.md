@@ -186,7 +186,7 @@ To add a new check type:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CKTRAIN_KIND_CLUSTER` | `<dir>-kind` | Kind cluster name used by Tilt and Make |
+| `CKTRAIN_KIND_CLUSTER` | `<repo-directory>-kind` | Kind cluster name used by Tilt, Make, and the app |
 
 ---
 

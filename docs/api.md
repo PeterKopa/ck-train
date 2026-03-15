@@ -6,6 +6,13 @@ response bodies where applicable.
 
 Base URL (local development): `http://localhost:8080`
 
+For all mutating `POST` endpoints and the progress-tracking hint/solution `GET`
+endpoints, the server requires a trusted loopback browser origin. `Origin`
+must resolve to the same local loopback host/port/scheme as the request; if
+`Origin` is absent, a same-origin loopback `Referer` is accepted as fallback.
+Requests without a trusted browser origin are rejected with `403` and
+`{ "ok": false, "error": "trusted same-origin request required" }`.
+
 ---
 
 ## Page Routes
@@ -50,6 +57,7 @@ POST /api/challenges/{id}/start
 
 | Status | Condition |
 |--------|-----------|
+| `403` | Missing or untrusted browser origin (`Origin` / `Referer`) |
 | `200` | Setup applied successfully |
 | `404` | Challenge ID not found |
 | `502` | `kubectl apply` failed |
@@ -62,6 +70,10 @@ POST /api/challenges/{id}/start
 Tears down existing cluster state for the challenge (runs `kubectl delete` for
 all reset manifests) and then re-applies `reset.apply` when present. If
 `reset.apply` is empty, the server falls back to `setup.apply`.
+
+The reset call records a new reset attempt (`startedAt` is refreshed) and clears
+only the last verification snapshot (`lastCheckedAt`, `lastResults`). Existing
+progress markers like `hintLevel`, `solutionViewed`, and `solvedAt` are kept.
 
 ```
 POST /api/challenges/{id}/reset
@@ -128,6 +140,9 @@ POST /api/challenges/{id}/verify
 | `passed` | bool | Whether the check succeeded |
 | `detail` | string | Optional failure reason |
 
+`403` is returned when the request does not present a trusted same-origin
+`Origin` or `Referer` header.
+
 ---
 
 ### Get a Hint
@@ -156,11 +171,17 @@ GET /api/challenges/{id}/hints/{level}
 }
 ```
 
+`403` is returned when the request does not present a trusted same-origin
+`Origin` or `Referer` header.
+
 **Response — error**
 
 | Status | Condition |
 |--------|-----------|
+| `400` | Hint level is not a positive integer |
+| `403` | Missing or untrusted browser origin (`Origin` / `Referer`) |
 | `404` | Challenge or hint level not found |
+| `500` | Progress store write failed |
 
 ---
 
@@ -186,6 +207,17 @@ GET /api/challenges/{id}/solution
   "content": "apiVersion: apps/v1\nkind: Deployment\n..."
 }
 ```
+
+`403` is returned when the request does not present a trusted same-origin
+`Origin` or `Referer` header.
+
+**Response — error**
+
+| Status | Condition |
+|--------|-----------|
+| `403` | Missing or untrusted browser origin (`Origin` / `Referer`) |
+| `404` | Challenge ID not found |
+| `500` | Reading the solution or writing progress failed |
 
 ---
 
@@ -271,7 +303,8 @@ GET /api/cluster/status
 ### Create kind Cluster
 
 Creates a kind cluster named by `$CKTRAIN_KIND_CLUSTER`.
-If unset, the default is `<repo-directory>-kind` and falls back to `ck-train-kind`.
+If unset, the default is `<repo-directory>-kind` (falling back to
+`ck-train-kind` when the current directory cannot be determined).
 When `.devcontainer/kindconfig.yaml` exists, it is used automatically unless `$CKTRAIN_KIND_CONFIG` overrides it.
 
 ```
@@ -339,6 +372,7 @@ The HTTP status code reflects the error category:
 | Status | Meaning |
 |--------|---------|
 | `400` | Bad request / invalid input |
+| `403` | Forbidden — trusted same-origin request required |
 | `404` | Resource not found |
 | `500` | Internal server error |
 | `502` | Bad Gateway — downstream tool (kubectl / kind) failed |

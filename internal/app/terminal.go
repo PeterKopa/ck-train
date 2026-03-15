@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,33 +29,7 @@ type terminalMessage struct {
 }
 
 var terminalUpgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool {
-		origin := r.Header.Get("Origin")
-		if origin == "" {
-			return false
-		}
-
-		parsed, err := url.Parse(origin)
-		if err != nil {
-			return false
-		}
-
-		originHost := strings.ToLower(parsed.Hostname())
-		originPort := normalizePort(parsed.Port(), parsed.Scheme)
-
-		requestScheme := requestScheme(r)
-		requestHost, requestPort := splitHostPortWithDefault(r.Host, requestScheme)
-
-		if originHost == requestHost && originPort == requestPort {
-			return true
-		}
-
-		if isLoopbackHost(originHost) && isLoopbackHost(requestHost) && originPort == requestPort {
-			return true
-		}
-
-		return false
-	},
+	CheckOrigin: hasTrustedRequestSource,
 }
 
 func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {

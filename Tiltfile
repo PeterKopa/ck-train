@@ -1,7 +1,8 @@
 # ck-train Tilt setup for local dev in the devcontainer.
 # Tilt ist der primaere Steuerungspunkt fuer lokale Entwicklung.
 
-cluster_name = os.getenv('CKTRAIN_KIND_CLUSTER', 'ck-train-kind')
+default_cluster_name = '%s-kind' % local('basename "$PWD" | tr -d "\\n"', quiet=True)
+cluster_name = os.getenv('CKTRAIN_KIND_CLUSTER', default_cluster_name)
 expected_context = 'kind-%s' % cluster_name
 
 allow_k8s_contexts(expected_context)

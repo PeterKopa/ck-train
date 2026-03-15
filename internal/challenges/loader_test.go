@@ -131,6 +131,194 @@ spec:
 	}
 }
 
+func TestLoadDirRejectsUnsupportedCheckType(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	challengeDir := filepath.Join(root, "bad-type")
+	if err := os.MkdirAll(filepath.Join(challengeDir, "solution"), 0o750); err != nil {
+		t.Fatalf("mkdir challenge dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(challengeDir, "solution", "solution.yaml"), []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: default\n"), 0o600); err != nil {
+		t.Fatalf("write solution: %v", err)
+	}
+
+	challengeYAML := strings.TrimSpace(`
+apiVersion: cktrain.dev/v1alpha1
+kind: Challenge
+metadata:
+  id: bad-type
+  title: Bad Type
+spec:
+  cluster: kind
+  summary: summary
+  instructions:
+    - step
+  setup:
+    apply: []
+  reset:
+    delete: []
+  hints: []
+  solution:
+    file: solution/solution.yaml
+  checks:
+    - id: unknown
+      type: totally_unknown
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Namespace
+        name: default
+`) + "\n"
+
+	if err := os.WriteFile(filepath.Join(challengeDir, "challenge.yaml"), []byte(challengeYAML), 0o600); err != nil {
+		t.Fatalf("write challenge yaml: %v", err)
+	}
+
+	_, err := LoadDir(root)
+	if err == nil || !strings.Contains(err.Error(), "unsupported type") {
+		t.Fatalf("expected unsupported type error, got %v", err)
+	}
+}
+
+func TestLoadDirRejectsMissingTypeSpecificFields(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		checkBlock string
+		want       string
+	}{
+		{
+			name: "resource exists missing message",
+			checkBlock: `
+    - id: missing-message
+      type: resource_exists
+      resource:
+        apiVersion: v1
+        kind: Namespace
+        name: default
+`,
+			want: "message is required",
+		},
+    {
+      name: "resource exists whitespace message",
+      checkBlock: `
+    - id: whitespace-message
+      type: resource_exists
+      message: "   "
+      resource:
+        apiVersion: v1
+        kind: Namespace
+        name: default
+`,
+      want: "message is required",
+    },
+		{
+			name: "field equals missing field",
+			checkBlock: `
+    - id: missing-field
+      type: field_equals
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Namespace
+        name: default
+      value: default
+`,
+			want: "field is required",
+		},
+		{
+			name: "container image missing container",
+			checkBlock: `
+    - id: missing-container
+      type: container_image
+      message: msg
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: default
+        name: web
+      value: nginx:1.27
+`,
+			want: "container is required",
+		},
+		{
+			name: "deployment available missing minAvailable",
+			checkBlock: `
+    - id: missing-min
+      type: deployment_available
+      message: msg
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: default
+        name: web
+`,
+			want: "minAvailable must be > 0",
+		},
+		{
+			name: "service port missing port",
+			checkBlock: `
+    - id: missing-port
+      type: service_port
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Service
+        namespace: default
+        name: web
+`,
+			want: "port must be > 0",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			challengeDir := filepath.Join(root, "invalid-check")
+			if err := os.MkdirAll(filepath.Join(challengeDir, "solution"), 0o750); err != nil {
+				t.Fatalf("mkdir challenge dir: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(challengeDir, "solution", "solution.yaml"), []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: default\n"), 0o600); err != nil {
+				t.Fatalf("write solution: %v", err)
+			}
+
+			challengeYAML := strings.TrimSpace(`
+apiVersion: cktrain.dev/v1alpha1
+kind: Challenge
+metadata:
+  id: invalid-check
+  title: Invalid Check
+spec:
+  cluster: kind
+  summary: summary
+  instructions:
+    - step
+  setup:
+    apply: []
+  reset:
+    delete: []
+  hints: []
+  solution:
+    file: solution/solution.yaml
+  checks:
+`+tt.checkBlock) + "\n"
+
+			if err := os.WriteFile(filepath.Join(challengeDir, "challenge.yaml"), []byte(challengeYAML), 0o600); err != nil {
+				t.Fatalf("write challenge yaml: %v", err)
+			}
+
+			_, err := LoadDir(root)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("expected error containing %q, got %v", tt.want, err)
+			}
+		})
+	}
+}
+
 func writeChallengeFixture(t *testing.T, dir string, id string, checkID string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(dir, "solution"), 0o750); err != nil {

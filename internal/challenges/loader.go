@@ -100,22 +100,63 @@ func validateChallenge(challenge Challenge) error {
 
 	checkIDs := make(map[string]struct{}, len(challenge.Spec.Checks))
 	for _, check := range challenge.Spec.Checks {
-		if check.ID == "" {
-			return fmt.Errorf("check id is required")
+		if err := validateCheck(check, checkIDs); err != nil {
+			return err
 		}
-		if _, exists := checkIDs[check.ID]; exists {
-			return fmt.Errorf("duplicate check id %q", check.ID)
+	}
+
+	return nil
+}
+
+func validateCheck(check Check, seenIDs map[string]struct{}) error {
+	if check.ID == "" {
+		return fmt.Errorf("check id is required")
+	}
+	if _, exists := seenIDs[check.ID]; exists {
+		return fmt.Errorf("duplicate check id %q", check.ID)
+	}
+	seenIDs[check.ID] = struct{}{}
+
+	if check.Type == "" {
+		return fmt.Errorf("check %s: type is required", check.ID)
+	}
+	if strings.TrimSpace(check.Message) == "" {
+		return fmt.Errorf("check %s: message is required", check.ID)
+	}
+	if check.Resource.APIVersion == "" {
+		return fmt.Errorf("check %s: resource apiVersion is required", check.ID)
+	}
+	if check.Resource.Kind == "" || check.Resource.Name == "" {
+		return fmt.Errorf("check %s: resource kind and name are required", check.ID)
+	}
+
+	switch check.Type {
+	case "resource_exists":
+		return nil
+	case "field_equals":
+		if check.Field == "" {
+			return fmt.Errorf("check %s: field is required for field_equals", check.ID)
 		}
-		checkIDs[check.ID] = struct{}{}
-		if check.Type == "" {
-			return fmt.Errorf("check %s: type is required", check.ID)
+		if check.Value == nil {
+			return fmt.Errorf("check %s: value is required for field_equals", check.ID)
 		}
-		if check.Resource.APIVersion == "" {
-			return fmt.Errorf("check %s: resource apiVersion is required", check.ID)
+	case "container_image":
+		if check.Container == "" {
+			return fmt.Errorf("check %s: container is required for container_image", check.ID)
 		}
-		if check.Resource.Kind == "" || check.Resource.Name == "" {
-			return fmt.Errorf("check %s: resource kind and name are required", check.ID)
+		if check.Value == nil {
+			return fmt.Errorf("check %s: value is required for container_image", check.ID)
 		}
+	case "deployment_available":
+		if check.MinAvailable <= 0 {
+			return fmt.Errorf("check %s: minAvailable must be > 0 for deployment_available", check.ID)
+		}
+	case "service_port":
+		if check.Port <= 0 {
+			return fmt.Errorf("check %s: port must be > 0 for service_port", check.ID)
+		}
+	default:
+		return fmt.Errorf("check %s: unsupported type %q", check.ID, check.Type)
 	}
 
 	return nil

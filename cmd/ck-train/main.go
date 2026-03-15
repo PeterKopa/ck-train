@@ -1,10 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/PeterKopa/ck-train/internal/app"
@@ -18,6 +21,9 @@ func main() {
 		Address:       getenv("CKTRAIN_ADDR", "127.0.0.1:8080"),
 		ChallengesDir: getenv("CKTRAIN_CHALLENGES_DIR", "challenges"),
 		ProgressFile:  getenv("CKTRAIN_PROGRESS_FILE", ".ck-train-progress.json"),
+	}
+	if err := validateListenAddress(config.Address); err != nil {
+		log.Fatalf("invalid CKTRAIN_ADDR: %v", err)
 	}
 
 	server, err := app.NewServer(config)
@@ -59,4 +65,20 @@ func logLevel() slog.Level {
 	default:
 		return slog.LevelInfo
 	}
+}
+
+func validateListenAddress(addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("%q must be a valid host:port listen address: %w", addr, err)
+	}
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if !isLoopbackHost(host) {
+		return fmt.Errorf("%q must use a loopback host (localhost, 127.0.0.1, ::1)", addr)
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }

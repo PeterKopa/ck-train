@@ -19,8 +19,17 @@ ENV BREW_BIN=${BREW_PREFIX}/bin/brew
 
 RUN bash -lc 'if ! command -v brew >/dev/null 2>&1; then /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"; fi'
 RUN ${BREW_BIN} analytics off
-RUN ${BREW_BIN} install kind kubectl tilt vim golangci-lint act govulncheck && ${BREW_BIN} cleanup --prune=all
+RUN ${BREW_BIN} install \
+	kind \
+	kubectl \
+	tilt \
+	vim \
+	golangci-lint \
+	act \
+	govulncheck \
+	delve \
+	gh \
+	&& ${BREW_BIN} cleanup --prune=all
 RUN echo 'eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"' >> /home/${USERNAME}/.bashrc \
 	&& echo 'eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"' >> /home/${USERNAME}/.zshrc
 
-	
