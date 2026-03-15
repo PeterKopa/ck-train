@@ -266,7 +266,11 @@ func buildTerminalToolPath() (string, error) {
 	if err := writeLSWrapper(filepath.Join(toolDir, "ls"), lsBinary); err != nil {
 		return "", err
 	}
-	if err := writeDenyWrapper(filepath.Join(toolDir, "whoami")); err != nil {
+	whoamiBinary, err := exec.LookPath("whoami")
+	if err != nil {
+		return "", fmt.Errorf("whoami nicht gefunden: %w", err)
+	}
+	if err := writeWhoamiWrapper(filepath.Join(toolDir, "whoami"), whoamiBinary); err != nil {
 		return "", err
 	}
 
@@ -525,15 +529,15 @@ exit 127
 	return nil
 }
 
-func writeDenyWrapper(path string) error {
-	script := `#!/bin/bash
+func writeWhoamiWrapper(path string, whoamiBinary string) error {
+	script := fmt.Sprintf(`#!/bin/bash
 set -euo pipefail
-exit 127
-`
+exec %q "$@"
+`, whoamiBinary)
 
 	//nolint:gosec // wrapper script must be executable by the current user.
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
-		return fmt.Errorf("deny-wrapper schreiben: %w", err)
+		return fmt.Errorf("wrapper fuer whoami schreiben: %w", err)
 	}
 
 	return nil

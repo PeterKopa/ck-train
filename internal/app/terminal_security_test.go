@@ -80,14 +80,17 @@ func TestTerminalSandbox_RejectsCommonEscapeVectors(t *testing.T) {
 			},
 		},
 		{
-			name:    "whoami is silently denied",
+			name:    "whoami is allowed",
 			payload: "whoami",
-			wantErr: true,
+			wantErr: false,
 			assert: func(t *testing.T, out string, _ error) {
 				t.Helper()
-				// The deny wrapper must produce no output at all.
-				if strings.TrimSpace(out) != "" {
-					t.Fatalf("expected silent denial (no output), got: %q", out)
+				if strings.TrimSpace(out) == "" {
+					t.Fatalf("expected whoami output, got empty output")
+				}
+				lower := strings.ToLower(out)
+				if strings.Contains(lower, "nicht verfuegbar") || strings.Contains(lower, "not found") {
+					t.Fatalf("expected whoami to be allowed, got: %q", out)
 				}
 			},
 		},
