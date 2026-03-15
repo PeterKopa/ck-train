@@ -42,14 +42,16 @@ var terminalUpgrader = websocket.Upgrader{
 		}
 
 		originHost := strings.ToLower(parsed.Hostname())
-		requestHost := strings.ToLower(hostOnly(r.Host))
+		originPort := normalizePort(parsed.Port(), parsed.Scheme)
 
-		if originHost == requestHost {
+		requestScheme := requestScheme(r)
+		requestHost, requestPort := splitHostPortWithDefault(r.Host, requestScheme)
+
+		if originHost == requestHost && originPort == requestPort {
 			return true
 		}
 
-		if (originHost == "localhost" || originHost == "127.0.0.1" || originHost == "::1") &&
-			(requestHost == "localhost" || requestHost == "127.0.0.1" || requestHost == "::1") {
+		if isLoopbackHost(originHost) && isLoopbackHost(requestHost) && originPort == requestPort {
 			return true
 		}
 
@@ -75,10 +77,18 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	writeText := func(message string) bool {
+		if writeErr := conn.WriteMessage(websocket.TextMessage, []byte(message)); writeErr != nil {
+			slog.Debug("terminal ws write failed")
+			return false
+		}
+		return true
+	}
+
 	toolPath, err := buildTerminalToolPath()
 	if err != nil {
 		slog.Error("terminal tool path", "challenge", challenge.Metadata.ID, "err", err)
-		_ = conn.WriteMessage(websocket.TextMessage, []byte("[ck-train] Terminal-Setup fehlgeschlagen: "+err.Error()+"\r\n"))
+		writeText("[ck-train] Terminal-Setup fehlgeschlagen: " + err.Error() + "\r\n")
 		return
 	}
 	defer func() {
@@ -90,14 +100,14 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	rcFile, err := buildTerminalRC(r.Context(), toolPath)
 	if err != nil {
 		slog.Error("terminal rc build", "challenge", challenge.Metadata.ID, "err", err)
-		_ = conn.WriteMessage(websocket.TextMessage, []byte("[ck-train] Terminal-RC fehlgeschlagen: "+err.Error()+"\r\n"))
+		writeText("[ck-train] Terminal-RC fehlgeschlagen: " + err.Error() + "\r\n")
 		return
 	}
 
 	sandboxDir, err := os.MkdirTemp("", "ck-train-shell-")
 	if err != nil {
 		slog.Error("terminal sandbox", "challenge", challenge.Metadata.ID, "err", err)
-		_ = conn.WriteMessage(websocket.TextMessage, []byte("[ck-train] Terminal-Sandbox fehlgeschlagen: "+err.Error()+"\r\n"))
+		writeText("[ck-train] Terminal-Sandbox fehlgeschlagen: " + err.Error() + "\r\n")
 		return
 	}
 	defer func() {
@@ -111,7 +121,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	ptmx, err := pty.Start(shell)
 	if err != nil {
 		slog.Error("terminal pty start", "challenge", challenge.Metadata.ID, "err", err)
-		_ = conn.WriteMessage(websocket.TextMessage, []byte("[ck-train] PTY-Start fehlgeschlagen: "+err.Error()+"\r\n"))
+		writeText("[ck-train] PTY-Start fehlgeschlagen: " + err.Error() + "\r\n")
 		return
 	}
 	defer func() {
@@ -122,11 +132,21 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("terminal session started", "challenge", challenge.Metadata.ID, "sandbox", sandboxDir)
 
-	_ = conn.WriteMessage(websocket.TextMessage, []byte("[ck-train] Terminal aktiv. Erlaubte Tools: kubectl, vim (oder vi als Fallback), ls (nur Sandbox).\r\n"))
-	_ = conn.WriteMessage(websocket.TextMessage, []byte("[ck-train] Tipp: Dateien speichern mit '... | tee datei.yaml' (Redirect > ist in rbash gesperrt).\r\n"))
-	_ = conn.WriteMessage(websocket.TextMessage, []byte("[ck-train] TAB-Completion fuer Kommandos und kubectl ist aktiviert.\r\n"))
-	_ = conn.WriteMessage(websocket.TextMessage, []byte("[ck-train] Session startet in leerer Sandbox: "+sandboxDir+"\r\n"))
-	_ = conn.WriteMessage(websocket.TextMessage, []byte("[ck-train] Shell ist eingeschraenkt: kein Verlassen der Sandbox per cd oder /pfad-kommandos.\r\n\r\n"))
+	if !writeText("[ck-train] Terminal aktiv. Erlaubte Tools: kubectl, vim (oder vi als Fallback), ls (nur Sandbox).\r\n") {
+		return
+	}
+	if !writeText("[ck-train] Tipp: Dateien speichern mit '... | tee datei.yaml' (Redirect > ist in rbash gesperrt).\r\n") {
+		return
+	}
+	if !writeText("[ck-train] TAB-Completion fuer Kommandos und kubectl ist aktiviert.\r\n") {
+		return
+	}
+	if !writeText("[ck-train] Session startet in leerer Sandbox: " + sandboxDir + "\r\n") {
+		return
+	}
+	if !writeText("[ck-train] Shell ist eingeschraenkt: kein Verlassen der Sandbox per cd oder /pfad-kommandos.\r\n\r\n") {
+		return
+	}
 
 	var writeMu sync.Mutex
 	done := make(chan struct{})
@@ -151,17 +171,23 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	go func() {
-		_ = shell.Wait()
+		if waitErr := shell.Wait(); waitErr != nil {
+			slog.Debug("terminal shell wait failed")
+		}
 		writeMu.Lock()
 		defer writeMu.Unlock()
-		_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "session ended"), timeNow())
+		if err := conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "session ended"), timeNow()); err != nil {
+			slog.Debug("terminal ws close control failed")
+		}
 	}()
 
 	for {
 		_, payload, readErr := conn.ReadMessage()
 		if readErr != nil {
 			slog.Debug("terminal ws closed", "challenge", challenge.Metadata.ID, "err", readErr)
-			_ = shell.Process.Kill()
+			if killErr := shell.Process.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
+				slog.Debug("terminal shell kill failed", "challenge", challenge.Metadata.ID, "err", killErr)
+			}
 			<-done
 			return
 		}
@@ -180,12 +206,17 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 				"challenge", challenge.Metadata.ID,
 				"bytes", len(msg.Data),
 			)
-			_, _ = ptmx.Write([]byte(msg.Data))
+			if _, err := ptmx.Write([]byte(msg.Data)); err != nil {
+				slog.Debug("terminal pty write failed", "challenge", challenge.Metadata.ID, "err", err)
+				return
+			}
 		case "resize":
 			if msg.Cols == 0 || msg.Rows == 0 {
 				continue
 			}
-			_ = pty.Setsize(ptmx, &pty.Winsize{Cols: msg.Cols, Rows: msg.Rows})
+			if err := pty.Setsize(ptmx, &pty.Winsize{Cols: msg.Cols, Rows: msg.Rows}); err != nil {
+				slog.Debug("terminal pty resize failed", "challenge", challenge.Metadata.ID, "err", err)
+			}
 		}
 	}
 }
@@ -257,6 +288,9 @@ func resolveEditorBinary() (string, string, error) {
 
 	binary, viErr := exec.LookPath("vi")
 	if viErr == nil {
+		if !supportsRestrictedEditorMode(binary) {
+			return "", "", fmt.Errorf("vi gefunden, aber ohne Restricted-Mode (-Z) Unterstuetzung")
+		}
 		return binary, "vi", nil
 	}
 
@@ -325,13 +359,45 @@ func timeNow() time.Time {
 	return time.Now().Add(2 * time.Second)
 }
 
-func hostOnly(hostPort string) string {
-	host, _, err := net.SplitHostPort(hostPort)
-	if err == nil {
-		return strings.Trim(host, "[]")
+func requestScheme(r *http.Request) string {
+	if r.TLS != nil {
+		return "https"
 	}
+	return "http"
+}
 
-	return strings.Trim(hostPort, "[]")
+func normalizePort(port string, scheme string) string {
+	if port != "" {
+		return port
+	}
+	if strings.EqualFold(scheme, "https") {
+		return "443"
+	}
+	return "80"
+}
+
+func splitHostPortWithDefault(hostPort string, scheme string) (string, string) {
+	host, port, err := net.SplitHostPort(hostPort)
+	if err == nil {
+		return strings.ToLower(strings.Trim(host, "[]")), normalizePort(port, scheme)
+	}
+	return strings.ToLower(strings.Trim(hostPort, "[]")), normalizePort("", scheme)
+}
+
+func isLoopbackHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+func supportsRestrictedEditorMode(editorBinary string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	output, err := exec.CommandContext(ctx, editorBinary, "--help").CombinedOutput()
+	if err != nil && len(output) == 0 {
+		return false
+	}
+	help := strings.ToLower(string(output))
+	return strings.Contains(help, "-z") || strings.Contains(help, "restricted")
 }
 
 func writeLSWrapper(path string, lsBinary string) error {

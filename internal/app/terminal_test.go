@@ -147,6 +147,16 @@ func TestTerminalUpgraderAllowsLoopbackOriginMatch(t *testing.T) {
 	}
 }
 
+func TestTerminalUpgraderRejectsLoopbackOriginWithDifferentPort(t *testing.T) {
+	t.Parallel()
+
+	req := httptest.NewRequest("GET", "http://127.0.0.1:8080/api/challenges/test/terminal", nil)
+	req.Header.Set("Origin", "http://localhost:9090")
+	if terminalUpgrader.CheckOrigin(req) {
+		t.Fatalf("expected loopback origin with different port to be rejected")
+	}
+}
+
 func envLastValue(env []string, key string) (string, bool) {
 	prefix := key + "="
 	value := ""
