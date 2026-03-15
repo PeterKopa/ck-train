@@ -88,7 +88,7 @@
 
   <script src="/static/vendor/xterm/xterm.js"></script>
   <script src="/static/vendor/xterm-addon-fit/addon-fit.js"></script>
-  <script>
+  <script nonce="{{.CSPNonce}}">
     const challengeId = document.body.dataset.challengeId;
     const statusBox = document.getElementById('status-box');
     const resultsList = document.getElementById('results-list');

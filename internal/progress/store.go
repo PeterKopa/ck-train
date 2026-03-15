@@ -175,6 +175,9 @@ func (s *Store) saveLocked() error {
 	if dir == "" {
 		dir = "."
 	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
 
 	file, err := os.CreateTemp(dir, filepath.Base(s.path)+".*.tmp")
 	if err != nil {

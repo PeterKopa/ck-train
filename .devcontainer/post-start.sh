@@ -1,6 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 
+KUBECONFIG="${KUBECONFIG:-/home/vscode/.kube/config}"
+export KUBECONFIG
+
 # Mark workspace as safe for git
 git config --global gpg.openpgp.program gpg
 git config --global --add safe.directory "$PWD"
@@ -26,9 +29,6 @@ fi
 # Always update kubeconfig after restart (ports may change when container restarts)
 echo "[devcontainer] Updating kubeconfig from kind cluster $KIND_CLUSTER_NAME"
 kind export kubeconfig --name "$KIND_CLUSTER_NAME"
-
-# Export KUBECONFIG for this session
-export KUBECONFIG
 
 # Verify connectivity with retries (cluster takes time to be ready)
 MAX_RETRIES=10

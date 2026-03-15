@@ -44,6 +44,25 @@ func TestStoreStartWritesValidJSONAtomically(t *testing.T) {
 	}
 }
 
+func TestStoreStartCreatesMissingParentDirectory(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	storePath := filepath.Join(root, "nested", "progress", "state.json")
+	store, err := NewStore(storePath)
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+
+	if err := store.Start("basic-workload"); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+
+	if _, err := os.Stat(storePath); err != nil {
+		t.Fatalf("expected store file to exist, stat failed: %v", err)
+	}
+}
+
 func TestNewStoreFailsOnInvalidJSON(t *testing.T) {
 	t.Parallel()
 

@@ -113,10 +113,16 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		writeText("[ck-train] PTY-Start fehlgeschlagen: " + err.Error() + "\r\n")
 		return
 	}
+	var closePTYOnce sync.Once
+	closePTY := func() {
+		closePTYOnce.Do(func() {
+			if closeErr := ptmx.Close(); closeErr != nil {
+				slog.Debug("terminal pty close failed")
+			}
+		})
+	}
 	defer func() {
-		if closeErr := ptmx.Close(); closeErr != nil {
-			slog.Debug("terminal pty close failed")
-		}
+		closePTY()
 	}()
 
 	slog.Info("terminal session started", "challenge", challenge.Metadata.ID, "sandbox", sandboxDir)
@@ -177,6 +183,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 			if killErr := shell.Process.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
 				slog.Debug("terminal shell kill failed", "challenge", challenge.Metadata.ID, "err", killErr)
 			}
+			closePTY()
 			<-done
 			return
 		}
@@ -516,16 +523,35 @@ func newTerminalShellCommand(rcFile string, sandboxDir string, toolPath string, 
 	shell := exec.Command("/bin/bash", "--restricted", "--noprofile", "--rcfile", rcFile, "-i")
 	shell.Dir = sandboxDir
 	// Ausschliesslich erlaubte Wrapper-Kommandos im PATH.
-	shell.Env = append(os.Environ(),
+	shell.Env = terminalShellEnv(sandboxDir, toolPath, challengeID)
+
+	return shell
+}
+
+func terminalShellEnv(sandboxDir string, toolPath string, challengeID string) []string {
+	env := []string{
 		"PATH="+toolPath,
 		"PS1=ck-train> ",
 		"HOME="+sandboxDir,
 		"TERM_PROGRAM=ck-train",
 		"KUBECTL_ACTIVE_HELP=0",
 		"CK_TRAIN_CHALLENGE_ID="+challengeID,
-	)
+	}
 
-	return shell
+	if term := os.Getenv("TERM"); term != "" {
+		env = append(env, "TERM="+term)
+	}
+	if lang := os.Getenv("LANG"); lang != "" {
+		env = append(env, "LANG="+lang)
+	}
+	if lcAll := os.Getenv("LC_ALL"); lcAll != "" {
+		env = append(env, "LC_ALL="+lcAll)
+	}
+	if kubeconfig := os.Getenv("KUBECONFIG"); kubeconfig != "" {
+		env = append(env, "KUBECONFIG="+kubeconfig)
+	}
+
+	return env
 }
 
 func formatTerminalInputForLog(input string) string {

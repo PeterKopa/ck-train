@@ -468,6 +468,15 @@ func TestSecurityHeadersMiddlewareSetsExpectedHeaders(t *testing.T) {
 	if got := capturedHeaders.Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'self'") {
 		t.Fatalf("Content-Security-Policy missing default-src 'self': %q", got)
 	}
+	if got := capturedHeaders.Get("Content-Security-Policy"); !strings.Contains(got, "script-src 'self' 'nonce-") {
+		t.Fatalf("Content-Security-Policy missing nonce-based script-src: %q", got)
+	}
+	if got := capturedHeaders.Get("Content-Security-Policy"); strings.Contains(got, "script-src 'self' 'unsafe-inline'") {
+		t.Fatalf("Content-Security-Policy must not allow unsafe-inline scripts: %q", got)
+	}
+	if got := capturedHeaders.Get("Content-Security-Policy"); !strings.Contains(got, "connect-src 'self'") {
+		t.Fatalf("Content-Security-Policy missing connect-src 'self': %q", got)
+	}
 }
 
 func TestHandleTerminalWSReturns503WhenSessionLimitReached(t *testing.T) {

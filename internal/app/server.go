@@ -3,7 +3,9 @@ package app
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -59,6 +61,7 @@ type manifestRunner interface {
 
 type challengeListPageData struct {
 	Challenges []challengeListItem
+	CSPNonce   string
 }
 
 type challengeListItem struct {
@@ -69,7 +72,12 @@ type challengeListItem struct {
 type challengePageData struct {
 	Challenge challenges.Challenge
 	Progress  progress.Entry
+	CSPNonce  string
 }
+
+type contextKey string
+
+const cspNonceContextKey contextKey = "cspNonce"
 
 func NewServer(config Config) (*Server, error) {
 	registry, err := challenges.LoadDir(config.ChallengesDir)
@@ -143,11 +151,36 @@ func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func securityHeadersMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nonce, err := generateCSPNonce()
+		if err != nil {
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		r = r.WithContext(context.WithValue(r.Context(), cspNonceContextKey, nonce))
+
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-"+nonce+"'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
 		next.ServeHTTP(w, r)
 	})
+}
+
+func generateCSPNonce() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+
+	return base64.RawStdEncoding.EncodeToString(b), nil
+}
+
+func cspNonceFromRequest(r *http.Request) string {
+	if nonce, ok := r.Context().Value(cspNonceContextKey).(string); ok {
+		return nonce
+	}
+
+	return ""
 }
 
 func loggingMiddleware(next http.Handler) http.Handler {
@@ -180,7 +213,7 @@ func (s *Server) handleChallenges(w http.ResponseWriter, r *http.Request) {
 		items = append(items, challengeListItem{Challenge: challenge, Progress: s.progress.Get(challenge.Metadata.ID)})
 	}
 
-	s.render(w, "index", challengeListPageData{Challenges: items})
+	s.render(w, "index", challengeListPageData{Challenges: items, CSPNonce: cspNonceFromRequest(r)})
 }
 
 func (s *Server) handleChallenge(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +223,7 @@ func (s *Server) handleChallenge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.render(w, "challenge", challengePageData{Challenge: challenge, Progress: s.progress.Get(challenge.Metadata.ID)})
+	s.render(w, "challenge", challengePageData{Challenge: challenge, Progress: s.progress.Get(challenge.Metadata.ID), CSPNonce: cspNonceFromRequest(r)})
 }
 
 func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
