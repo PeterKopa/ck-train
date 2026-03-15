@@ -117,3 +117,30 @@ func TestStoreRecordResetPreservesProgressFlags(t *testing.T) {
 		t.Fatalf("expected LastResults to be cleared, got %#v", after.LastResults)
 	}
 }
+
+func TestStoreGetReturnsCopyOfLastResults(t *testing.T) {
+	t.Parallel()
+
+	store, err := NewStore(filepath.Join(t.TempDir(), "progress.json"))
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+
+	if err := store.RecordVerification("basic-workload", []CheckResult{{ID: "c1", Passed: false}}, false); err != nil {
+		t.Fatalf("RecordVerification failed: %v", err)
+	}
+
+	entry := store.Get("basic-workload")
+	if len(entry.LastResults) != 1 {
+		t.Fatalf("expected one result, got %#v", entry.LastResults)
+	}
+	entry.LastResults[0].Passed = true
+
+	fresh := store.Get("basic-workload")
+	if len(fresh.LastResults) != 1 {
+		t.Fatalf("expected one stored result, got %#v", fresh.LastResults)
+	}
+	if fresh.LastResults[0].Passed {
+		t.Fatalf("expected stored result to remain unchanged, got %#v", fresh.LastResults)
+	}
+}

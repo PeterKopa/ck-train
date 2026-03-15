@@ -189,7 +189,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.progress.RecordReset(challenge.Metadata.ID); err != nil {
+	if err := s.progress.Start(challenge.Metadata.ID); err != nil {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
@@ -209,7 +209,7 @@ func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.progress.Start(challenge.Metadata.ID); err != nil {
+	if err := s.progress.RecordReset(challenge.Metadata.ID); err != nil {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}

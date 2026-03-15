@@ -54,6 +54,7 @@ func (s *Store) Get(id string) Entry {
 		return Entry{}
 	}
 
+	entry.LastResults = append([]CheckResult(nil), entry.LastResults...)
 	return entry
 }
 

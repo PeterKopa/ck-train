@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/PeterKopa/ck-train/internal/challenges"
+	"github.com/PeterKopa/ck-train/internal/progress"
 	"golang.org/x/net/html"
 )
 
@@ -68,6 +69,89 @@ func TestResetChallengeFallsBackToSetupApply(t *testing.T) {
 
 	if len(runner.applies) != 1 || !reflect.DeepEqual(runner.applies[0], []string{filepath.Join(baseDir, "setup.yaml")}) {
 		t.Fatalf("unexpected apply calls: %#v", runner.applies)
+	}
+}
+
+func TestHandleStartAndResetUseExpectedProgressMethods(t *testing.T) {
+	t.Parallel()
+
+	challengesRoot := t.TempDir()
+	challengeDir := filepath.Join(challengesRoot, "basic-workload")
+	writeServerFixtureFile(t, filepath.Join(challengeDir, "setup.yaml"))
+	writeServerFixtureFile(t, filepath.Join(challengeDir, "reset-delete.yaml"))
+	writeServerFixtureFile(t, filepath.Join(challengeDir, "reset-apply.yaml"))
+	writeServerFixtureFile(t, filepath.Join(challengeDir, "solution.yaml"))
+
+	challengeYAML := `apiVersion: ck-train/v1alpha1
+kind: Challenge
+metadata:
+  id: basic-workload
+  title: Basic Workload
+  difficulty: beginner
+  tags: [pod]
+spec:
+  cluster: kind
+  summary: test
+  instructions:
+    - step
+  setup:
+    apply:
+      - setup.yaml
+  reset:
+    delete:
+      - reset-delete.yaml
+    apply:
+      - reset-apply.yaml
+  hints: []
+  solution:
+    file: solution.yaml
+  checks:
+    - id: c1
+      type: resource_exists
+      message: must exist
+      resource:
+        apiVersion: v1
+        kind: Namespace
+        name: test
+`
+	if err := os.WriteFile(filepath.Join(challengeDir, "challenge.yaml"), []byte(challengeYAML), 0o600); err != nil {
+		t.Fatalf("write challenge fixture: %v", err)
+	}
+
+	registry, err := challenges.LoadDir(challengesRoot)
+	if err != nil {
+		t.Fatalf("load challenges: %v", err)
+	}
+
+	progressRecorder := &fakeProgressStore{}
+	runner := &fakeRunner{}
+	server := &Server{challenges: registry, progress: progressRecorder, runner: runner}
+
+	startReq := httptest.NewRequest(http.MethodPost, "/api/challenges/basic-workload/start", nil)
+	startReq.SetPathValue("id", "basic-workload")
+	startRec := httptest.NewRecorder()
+	server.handleStart(startRec, startReq)
+
+	if startRec.Code != http.StatusOK {
+		t.Fatalf("unexpected start status: got %d want %d", startRec.Code, http.StatusOK)
+	}
+	if !reflect.DeepEqual(progressRecorder.startCalls, []string{"basic-workload"}) {
+		t.Fatalf("unexpected Start calls: %#v", progressRecorder.startCalls)
+	}
+	if len(progressRecorder.recordResetCalls) != 0 {
+		t.Fatalf("expected no RecordReset calls after start, got %#v", progressRecorder.recordResetCalls)
+	}
+
+	resetReq := httptest.NewRequest(http.MethodPost, "/api/challenges/basic-workload/reset", nil)
+	resetReq.SetPathValue("id", "basic-workload")
+	resetRec := httptest.NewRecorder()
+	server.handleReset(resetRec, resetReq)
+
+	if resetRec.Code != http.StatusOK {
+		t.Fatalf("unexpected reset status: got %d want %d", resetRec.Code, http.StatusOK)
+	}
+	if !reflect.DeepEqual(progressRecorder.recordResetCalls, []string{"basic-workload"}) {
+		t.Fatalf("unexpected RecordReset calls: %#v", progressRecorder.recordResetCalls)
 	}
 }
 
@@ -299,6 +383,31 @@ func normalizedText(node *html.Node) string {
 type fakeRunner struct {
 	applies [][]string
 	deletes [][]string
+}
+
+type fakeProgressStore struct {
+	startCalls       []string
+	recordResetCalls []string
+}
+
+func (f *fakeProgressStore) Get(_ string) progress.Entry { return progress.Entry{} }
+
+func (f *fakeProgressStore) Start(id string) error {
+	f.startCalls = append(f.startCalls, id)
+	return nil
+}
+
+func (f *fakeProgressStore) RecordReset(id string) error {
+	f.recordResetCalls = append(f.recordResetCalls, id)
+	return nil
+}
+
+func (f *fakeProgressStore) RecordHint(_ string, _ int) error { return nil }
+
+func (f *fakeProgressStore) RecordSolution(_ string) error { return nil }
+
+func (f *fakeProgressStore) RecordVerification(_ string, _ []progress.CheckResult, _ bool) error {
+	return nil
 }
 
 func (f *fakeRunner) Apply(_ context.Context, files []string) error {

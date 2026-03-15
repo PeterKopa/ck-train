@@ -7,7 +7,7 @@ git config --global --add safe.directory "$PWD"
 
 # Use workspace name as cluster name for stable, per-project clusters
 WORKSPACE_NAME=$(basename "$PWD")
-KIND_CLUSTER_NAME="${WORKSPACE_NAME}-kind"
+KIND_CLUSTER_NAME="${CKTRAIN_KIND_CLUSTER:-${WORKSPACE_NAME}-kind}"
 
 # Ensure control-plane container exists and is running
 CP_NAME="${KIND_CLUSTER_NAME}-control-plane"

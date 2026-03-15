@@ -12,7 +12,7 @@ fi
 
 # Use workspace name as cluster name for stable, per-project clusters
 WORKSPACE_NAME=$(basename "$PWD")
-KIND_CLUSTER_NAME="${WORKSPACE_NAME}-kind"
+KIND_CLUSTER_NAME="${CKTRAIN_KIND_CLUSTER:-${WORKSPACE_NAME}-kind}"
 
 # Create kind cluster if it does not exist
 if ! kind get clusters | grep -q "^${KIND_CLUSTER_NAME}$"; then

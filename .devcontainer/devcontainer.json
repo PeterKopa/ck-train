@@ -23,7 +23,7 @@
   ],
   "remoteEnv": {
     "KUBECONFIG": "/home/vscode/.kube/config",
-    "CKTRAIN_KIND_CLUSTER": "ck-train-kind"
+    "CKTRAIN_KIND_CLUSTER": "${localWorkspaceFolderBasename}-kind"
   },
   "postCreateCommand": "bash .devcontainer/post-create.sh",
   "postStartCommand": "bash .devcontainer/post-start.sh",

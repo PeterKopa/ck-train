@@ -184,19 +184,23 @@ Acceptance criteria:
 - locale selection follows the defined priority matrix (request -> persisted choice -> browser -> default -> `en`)
 - the manually selected locale is persisted (cookie or session) and reused on subsequent visits
 
-### Phase 5: Optional Cluster Management
+### Phase 5: Cluster Management Enhancements
 
-Later:
+Implemented in this branch:
 
-- Create kind cluster from within the app
-- Show cluster health in the UI
-- Validate kubeconfig context
-- Warn on wrong cluster context
+- kind cluster status endpoint and UI integration
+- create/delete kind cluster endpoints and UI actions
+
+Remaining follow-ups:
+
+- richer health and readiness details in the UI
+- explicit warnings for wrong kubeconfig context
+- clearer UX guidance when cluster tools are missing
 
 ## Known Limitations
 
 - only one example challenge
-- no automatic cluster management yet
+- cluster management exists, but health diagnostics and guidance are still basic
 - no real import or export of challenge packages yet
 - current verifier covers basic cases only
 
@@ -206,7 +210,7 @@ Recommended workflow:
 
 1. Start Docker Desktop
 2. Open the repo in VS Code inside the devcontainer
-3. `kind create cluster --name ck-train`
+3. `kind create cluster --name ck-train-kind`
 4. `go run ./cmd/ck-train`
 5. Test the application at `http://localhost:8080`
 
