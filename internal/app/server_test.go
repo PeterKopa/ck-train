@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/PeterKopa/ck-train/internal/challenges"
+	"golang.org/x/net/html"
 )
 
 func TestResetChallengeUsesResetApplyWhenPresent(t *testing.T) {
@@ -95,19 +96,83 @@ func TestChallengeTemplateRendersHintActionsFromSpec(t *testing.T) {
 	})
 
 	body := recorder.Body.String()
-	for _, snippet := range []string{
-		`data-action="hint" data-hint-level="0">Hinweis: Erster Hinweis</button>`,
-		`data-action="hint" data-hint-level="1">Hinweis: Zweiter Hinweis</button>`,
-		`data-action="hint" data-hint-level="2">Hinweis: Dritter Hinweis</button>`,
-	} {
-		if !strings.Contains(body, snippet) {
-			t.Fatalf("expected rendered challenge template to contain %q, got: %s", snippet, body)
-		}
+	doc, err := html.Parse(strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("parse rendered html: %v", err)
 	}
 
-	if strings.Contains(body, `data-action="hint-1"`) || strings.Contains(body, `data-action="hint-2"`) {
-		t.Fatalf("expected legacy hard-coded hint actions to be removed, got: %s", body)
+	expected := map[string]string{
+		"0": "Hinweis: Erster Hinweis",
+		"1": "Hinweis: Zweiter Hinweis",
+		"2": "Hinweis: Dritter Hinweis",
 	}
+	seen := make(map[string]string, len(expected))
+	hintButtonCount := 0
+
+	for _, button := range findElementsByTag(doc, "button") {
+		action := attrValue(button, "data-action")
+		if strings.HasPrefix(action, "hint-") {
+			t.Fatalf("expected legacy hard-coded hint actions to be removed, got: %s", body)
+		}
+		if action != "hint" {
+			continue
+		}
+
+		hintButtonCount++
+		level := attrValue(button, "data-hint-level")
+		if _, exists := seen[level]; exists {
+			t.Fatalf("duplicate hint button rendered for level %q: %s", level, body)
+		}
+		seen[level] = normalizedText(button)
+	}
+
+	if hintButtonCount != len(expected) {
+		t.Fatalf("unexpected number of hint buttons: got %d want %d", hintButtonCount, len(expected))
+	}
+
+	if !reflect.DeepEqual(seen, expected) {
+		t.Fatalf("unexpected rendered hint buttons: got %#v want %#v", seen, expected)
+	}
+}
+
+func findElementsByTag(root *html.Node, tag string) []*html.Node {
+	var nodes []*html.Node
+	var walk func(node *html.Node)
+	walk = func(node *html.Node) {
+		if node.Type == html.ElementNode && node.Data == tag {
+			nodes = append(nodes, node)
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(root)
+	return nodes
+}
+
+func attrValue(node *html.Node, key string) string {
+	for _, attr := range node.Attr {
+		if attr.Key == key {
+			return attr.Val
+		}
+	}
+	return ""
+}
+
+func normalizedText(node *html.Node) string {
+	var raw strings.Builder
+	var walk func(current *html.Node)
+	walk = func(current *html.Node) {
+		if current.Type == html.TextNode {
+			raw.WriteString(current.Data)
+			raw.WriteByte(' ')
+		}
+		for child := current.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(node)
+	return strings.Join(strings.Fields(raw.String()), " ")
 }
 
 type fakeRunner struct {
