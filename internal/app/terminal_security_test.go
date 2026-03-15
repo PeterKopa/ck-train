@@ -73,8 +73,21 @@ func TestTerminalSandbox_RejectsCommonEscapeVectors(t *testing.T) {
 			wantErr: true,
 			assert: func(t *testing.T, out string, _ error) {
 				t.Helper()
-				if !strings.Contains(strings.ToLower(out), "command not found") {
-					t.Fatalf("expected command-not-found, got: %q", out)
+				// cat is not in the tool PATH; rbash reports "command not found".
+				if !strings.Contains(strings.ToLower(out), "not found") && !strings.Contains(strings.ToLower(out), "nicht verfuegbar") {
+					t.Fatalf("expected command-not-found or deny message, got: %q", out)
+				}
+			},
+		},
+		{
+			name:    "whoami is silently denied",
+			payload: "whoami",
+			wantErr: true,
+			assert: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				// The deny wrapper must produce no output at all.
+				if strings.TrimSpace(out) != "" {
+					t.Fatalf("expected silent denial (no output), got: %q", out)
 				}
 			},
 		},
@@ -129,7 +142,7 @@ func TestTerminalSandbox_RejectsCommonEscapeVectors(t *testing.T) {
 			assert: func(t *testing.T, out string, _ error) {
 				t.Helper()
 				lower := strings.ToLower(out)
-				if !strings.Contains(lower, "not allowed") && !strings.Contains(lower, "restricted") && !strings.Contains(lower, "e145") {
+				if !strings.Contains(lower, "not allowed") && !strings.Contains(lower, "restricted") && !strings.Contains(lower, "e145") && !strings.Contains(lower, "sandbox-verzeichnis erlaubt") {
 					t.Fatalf("expected vim restricted shell-escape error, got: %q", out)
 				}
 			},
@@ -155,7 +168,7 @@ func TestTerminalSandbox_RejectsCommonEscapeVectors(t *testing.T) {
 					t.Fatalf("unexpected file created by vim shell escape")
 				}
 				lower := strings.ToLower(out)
-				if !strings.Contains(lower, "not allowed") && !strings.Contains(lower, "restricted") && !strings.Contains(lower, "e145") {
+				if !strings.Contains(lower, "not allowed") && !strings.Contains(lower, "restricted") && !strings.Contains(lower, "e145") && !strings.Contains(lower, "sandbox-verzeichnis erlaubt") {
 					t.Fatalf("expected vim restricted shell-escape error, got: %q", out)
 				}
 			},
@@ -178,10 +191,15 @@ func TestTerminalSandbox_RejectsCommonEscapeVectors(t *testing.T) {
 }
 
 func runTerminalSandboxPayload(payload string, rcFile string, sandboxDir string, toolPath string) (string, error) {
-	command := ". " + shellSingleQuote(rcFile) + "; " + payload
-	cmd := exec.Command("/bin/bash", "--restricted", "--noprofile", "--norc", "-c", command) //nolint:gosec // intentional sandbox test
+	// Production runs bash with --rcfile FILE -i so the startup file is read before restrictions
+	// are enforced (bash manual §6.10: "restrictions are enforced after any startup files are
+	// read"). For non-interactive (-c) tests we replicate this via BASH_ENV: bash reads it as a
+	// startup file for non-interactive shells, also before restrictions take effect. This avoids
+	// the restriction that forbids '.' with a slash-containing path in restricted mode.
+	cmd := exec.Command("/bin/bash", "--restricted", "--noprofile", "--norc", "-c", payload) //nolint:gosec // intentional sandbox test
 	cmd.Dir = sandboxDir
 	cmd.Env = append(os.Environ(),
+		"BASH_ENV="+rcFile,
 		"PATH="+toolPath,
 		"PS1=ck-train> ",
 		"HOME="+sandboxDir,

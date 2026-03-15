@@ -266,6 +266,9 @@ func buildTerminalToolPath() (string, error) {
 	if err := writeLSWrapper(filepath.Join(toolDir, "ls"), lsBinary); err != nil {
 		return "", err
 	}
+	if err := writeDenyWrapper(filepath.Join(toolDir, "whoami")); err != nil {
+		return "", err
+	}
 
 	editorBinary, editorName, err := resolveEditorBinary()
 	if err != nil {
@@ -325,6 +328,7 @@ func buildTerminalRC(ctx context.Context, toolDir string) (string, error) {
 	rcPath := filepath.Join(toolDir, "shell.rc")
 	var rc bytes.Buffer
 	rc.WriteString("set -o emacs\n")
+	rc.WriteString("PS1='ck-train> '\n")
 	rc.WriteString("bind 'set show-all-if-ambiguous on'\n")
 	rc.WriteString("bind 'set completion-ignore-case on'\n")
 	rc.WriteString("_get_comp_words_by_ref() {\n")
@@ -353,6 +357,11 @@ func buildTerminalRC(ctx context.Context, toolDir string) (string, error) {
 	rc.WriteString("  COMPREPLY=( $(compgen -f -- \"${cur}\") )\n")
 	rc.WriteString("}\n")
 	rc.WriteString(". " + kubectlCompletion + "\n")
+	rc.WriteString("unset -f command_not_found_handle 2>/dev/null || true\n")
+	rc.WriteString("command_not_found_handle() {\n")
+	rc.WriteString("  echo \"ck-train: $1 ist im Terminal nicht verfuegbar\" >&2\n")
+	rc.WriteString("  return 127\n")
+	rc.WriteString("}\n")
 
 	if err := os.WriteFile(rcPath, rc.Bytes(), 0o600); err != nil {
 		return "", fmt.Errorf("terminal rc schreiben: %w", err)
@@ -482,7 +491,7 @@ for arg in "$@"; do
 		-*) ;;
 		.|"") ;;
 		*/*|*..*)
-			echo "$(basename "$0"): nur Dateien im aktuellen Sandbox-Verzeichnis erlaubt" >&2
+			echo "${0##*/}: nur Dateien im aktuellen Sandbox-Verzeichnis erlaubt" >&2
 			exit 2
 			;;
 	esac
@@ -516,6 +525,20 @@ exit 127
 	return nil
 }
 
+func writeDenyWrapper(path string) error {
+	script := `#!/bin/bash
+set -euo pipefail
+exit 127
+`
+
+	//nolint:gosec // wrapper script must be executable by the current user.
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		return fmt.Errorf("deny-wrapper schreiben: %w", err)
+	}
+
+	return nil
+}
+
 func newTerminalShellCommand(rcFile string, sandboxDir string, toolPath string, challengeID string) *exec.Cmd {
 	// Restricted shell verhindert u.a. "cd" und das Ausfuehren von Pfaden mit Slash.
 	// Die erlaubten Tools werden ausschliesslich ueber Wrapper im toolPath bereitgestellt.
@@ -530,12 +553,12 @@ func newTerminalShellCommand(rcFile string, sandboxDir string, toolPath string, 
 
 func terminalShellEnv(sandboxDir string, toolPath string, challengeID string) []string {
 	env := []string{
-		"PATH="+toolPath,
+		"PATH=" + toolPath,
 		"PS1=ck-train> ",
-		"HOME="+sandboxDir,
+		"HOME=" + sandboxDir,
 		"TERM_PROGRAM=ck-train",
 		"KUBECTL_ACTIVE_HELP=0",
-		"CK_TRAIN_CHALLENGE_ID="+challengeID,
+		"CK_TRAIN_CHALLENGE_ID=" + challengeID,
 	}
 
 	if term := os.Getenv("TERM"); term != "" {
