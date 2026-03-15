@@ -449,7 +449,7 @@ for arg in "$@"; do
 		-*) ;;
 		.|"") ;;
 		*/*|*..*)
-			echo "vim: nur Dateien im aktuellen Sandbox-Verzeichnis erlaubt" >&2
+			echo "$(basename "$0"): nur Dateien im aktuellen Sandbox-Verzeichnis erlaubt" >&2
 			exit 2
 			;;
 	esac

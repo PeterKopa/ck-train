@@ -38,6 +38,9 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+
       - name: Run tests
         run: go test ./...
 

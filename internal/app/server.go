@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/PeterKopa/ck-train/internal/challenges"
@@ -35,6 +36,9 @@ type Server struct {
 	progress       progressStore
 	runner         manifestRunner
 	clusterManager *kube.ClusterManager
+
+	verifierMu     sync.Mutex
+	cachedVerifier *kube.Verifier
 }
 
 type progressStore interface {
@@ -217,6 +221,26 @@ func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (s *Server) getVerifier() (*kube.Verifier, error) {
+	s.verifierMu.Lock()
+	defer s.verifierMu.Unlock()
+	if s.cachedVerifier != nil {
+		return s.cachedVerifier, nil
+	}
+	v, err := kube.NewVerifier()
+	if err != nil {
+		return nil, err
+	}
+	s.cachedVerifier = v
+	return v, nil
+}
+
+func (s *Server) resetVerifier() {
+	s.verifierMu.Lock()
+	s.cachedVerifier = nil
+	s.verifierMu.Unlock()
+}
+
 func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
 	challenge, ok := s.challenges.Get(r.PathValue("id"))
 	if !ok {
@@ -224,7 +248,7 @@ func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	verifier, err := kube.NewVerifier()
+	verifier, err := s.getVerifier()
 	if err != nil {
 		s.writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": fmt.Sprintf("cluster access failed: %v", err)})
 		return

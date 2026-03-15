@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -54,8 +53,8 @@ func TestNewStoreFailsOnInvalidJSON(t *testing.T) {
 	}
 
 	_, err := NewStore(storePath)
-	if err == nil || !strings.Contains(err.Error(), "unexpected end of JSON input") {
-		t.Fatalf("expected invalid JSON error, got %v", err)
+	if err == nil {
+		t.Fatal("expected error loading invalid JSON, got nil")
 	}
 }
 

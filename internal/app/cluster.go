@@ -32,6 +32,7 @@ func (s *Server) handleKindCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("kind cluster created", "message", message)
+	s.resetVerifier()
 	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": message, "status": status})
 }
 
@@ -51,5 +52,6 @@ func (s *Server) handleKindDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("kind cluster deleted", "message", message)
+	s.resetVerifier()
 	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": message, "status": status})
 }
