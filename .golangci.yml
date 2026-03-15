@@ -15,6 +15,17 @@ linters:
     - gocritic
     - nolintlint
 
+linters-settings:
+  errcheck:
+    # Exclude functions/methods where ignoring errors is acceptable
+    # and intentionally used in the codebase (e.g., cleanup defers,
+    # best-effort writes).
+    exclude-functions:
+      - os.RemoveAll
+      - os/exec.(*Cmd).Wait
+      - encoding/json.(*Encoder).Encode
+      - github.com/gorilla/websocket.(*Conn).WriteMessage
+
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
