@@ -48,7 +48,7 @@ cluster-health:
 	@INFO="$$(kubectl cluster-info 2>&1)" || { echo "[health][error] Cluster API unreachable"; echo "$$INFO"; exit 1; }
 	@echo "[health] cluster-info ok"
 	@kubectl get nodes -o wide
-	@NOT_READY="$$(kubectl get nodes --no-headers 2>/dev/null | awk '$$2 != "Ready" {print $$1}')"; \
+	@NOT_READY="$$(kubectl get nodes --no-headers 2>/dev/null | awk '$$2 !~ /^Ready/ {print $$1}')"; \
 	if [[ -n "$$NOT_READY" ]]; then \
 		echo "[health][error] Found non-Ready nodes: $$NOT_READY"; \
 		for node in $$NOT_READY; do \
