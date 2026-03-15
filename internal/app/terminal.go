@@ -28,6 +28,13 @@ type terminalMessage struct {
 	Rows uint16 `json:"rows,omitempty"`
 }
 
+const (
+	maxConcurrentTerminals = 5
+	wsMaxMessageSize       = 64 * 1024 // 64 KiB
+	ptyMaxCols             = 500
+	ptyMaxRows             = 250
+)
+
 var terminalUpgrader = websocket.Upgrader{
 	CheckOrigin: hasTrustedRequestSource,
 }
@@ -39,11 +46,20 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	select {
+	case s.terminalSem <- struct{}{}:
+		defer func() { <-s.terminalSem }()
+	default:
+		http.Error(w, "too many active terminal sessions", http.StatusServiceUnavailable)
+		return
+	}
+
 	conn, err := terminalUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		slog.Error("terminal ws upgrade", "challenge", challenge.Metadata.ID, "err", err)
 		return
 	}
+	conn.SetReadLimit(wsMaxMessageSize)
 	defer func() {
 		if closeErr := conn.Close(); closeErr != nil {
 			slog.Debug("terminal ws close failed")
@@ -187,11 +203,21 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 			if msg.Cols == 0 || msg.Rows == 0 {
 				continue
 			}
-			if err := pty.Setsize(ptmx, &pty.Winsize{Cols: msg.Cols, Rows: msg.Rows}); err != nil {
+			cols, rows := clampPTYSize(msg.Cols, msg.Rows)
+			if err := pty.Setsize(ptmx, &pty.Winsize{Cols: cols, Rows: rows}); err != nil {
 				slog.Debug("terminal pty resize failed", "challenge", challenge.Metadata.ID, "err", err)
 			}
 		}
 	}
+}
+func clampPTYSize(cols, rows uint16) (uint16, uint16) {
+	if cols > ptyMaxCols {
+		cols = ptyMaxCols
+	}
+	if rows > ptyMaxRows {
+		rows = ptyMaxRows
+	}
+	return cols, rows
 }
 
 func buildTerminalToolPath() (string, error) {

@@ -191,3 +191,45 @@ func envLastValue(env []string, key string) (string, bool) {
 
 	return value, found
 }
+
+func TestClampPTYSize_ReturnsOriginalWhenWithinBounds(t *testing.T) {
+	t.Parallel()
+
+	cols, rows := clampPTYSize(80, 24)
+	if cols != 80 || rows != 24 {
+		t.Fatalf("expected 80x24, got %dx%d", cols, rows)
+	}
+}
+
+func TestClampPTYSize_ClampsColsAtMax(t *testing.T) {
+	t.Parallel()
+
+	cols, rows := clampPTYSize(ptyMaxCols+1, 24)
+	if cols != ptyMaxCols {
+		t.Fatalf("cols: expected %d, got %d", ptyMaxCols, cols)
+	}
+	if rows != 24 {
+		t.Fatalf("rows: expected 24, got %d", rows)
+	}
+}
+
+func TestClampPTYSize_ClampsRowsAtMax(t *testing.T) {
+	t.Parallel()
+
+	cols, rows := clampPTYSize(80, ptyMaxRows+1)
+	if cols != 80 {
+		t.Fatalf("cols: expected 80, got %d", cols)
+	}
+	if rows != ptyMaxRows {
+		t.Fatalf("rows: expected %d, got %d", ptyMaxRows, rows)
+	}
+}
+
+func TestClampPTYSize_ClampsBothAtMax(t *testing.T) {
+	t.Parallel()
+
+	cols, rows := clampPTYSize(60000, 60000)
+	if cols != ptyMaxCols || rows != ptyMaxRows {
+		t.Fatalf("expected %dx%d, got %dx%d", ptyMaxCols, ptyMaxRows, cols, rows)
+	}
+}

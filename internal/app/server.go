@@ -39,6 +39,8 @@ type Server struct {
 
 	verifierMu     sync.Mutex
 	cachedVerifier *kube.Verifier
+
+	terminalSem chan struct{}
 }
 
 type progressStore interface {
@@ -92,6 +94,7 @@ func NewServer(config Config) (*Server, error) {
 		progress:       store,
 		runner:         kube.NewRunner(),
 		clusterManager: kube.NewClusterManager(),
+		terminalSem:    make(chan struct{}, maxConcurrentTerminals),
 	}, nil
 }
 
@@ -115,7 +118,7 @@ func (s *Server) Routes() http.Handler {
 		mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
 	}
 
-	return loggingMiddleware(sameOriginMutationMiddleware(mux))
+	return loggingMiddleware(securityHeadersMiddleware(sameOriginMutationMiddleware(mux)))
 }
 
 // loggingMiddleware protokolliert jede HTTP-Anfrage mit Methode, Pfad, Status und Dauer.
@@ -136,6 +139,15 @@ func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 		return nil, nil, fmt.Errorf("underlying ResponseWriter does not implement http.Hijacker")
 	}
 	return h.Hijack()
+}
+
+func securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func loggingMiddleware(next http.Handler) http.Handler {

@@ -429,3 +429,67 @@ func writeServerFixtureFile(t *testing.T, path string) {
 		t.Fatalf("write fixture file: %v", err)
 	}
 }
+
+func buildMinimalChallengeRegistry(t *testing.T, id string) *challenges.Registry {
+	t.Helper()
+	root := t.TempDir()
+	dir := filepath.Join(root, id)
+	writeServerFixtureFile(t, filepath.Join(dir, "setup.yaml"))
+	writeServerFixtureFile(t, filepath.Join(dir, "solution.yaml"))
+	challengeYAML := "apiVersion: ck-train/v1alpha1\nkind: Challenge\nmetadata:\n  id: " + id + "\n  title: Test\n  difficulty: beginner\n  tags: []\nspec:\n  cluster: kind\n  summary: test\n  instructions:\n    - step\n  setup:\n    apply:\n      - setup.yaml\n  hints: []\n  solution:\n    file: solution.yaml\n  checks:\n    - id: c1\n      type: resource_exists\n      message: must exist\n      resource:\n        apiVersion: v1\n        kind: Namespace\n        name: test\n"
+	if err := os.WriteFile(filepath.Join(dir, "challenge.yaml"), []byte(challengeYAML), 0o600); err != nil {
+		t.Fatalf("write challenge fixture: %v", err)
+	}
+	registry, err := challenges.LoadDir(root)
+	if err != nil {
+		t.Fatalf("load challenge fixture: %v", err)
+	}
+	return registry
+}
+
+func TestSecurityHeadersMiddlewareSetsExpectedHeaders(t *testing.T) {
+	t.Parallel()
+
+	var capturedHeaders http.Header
+	handler := securityHeadersMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedHeaders = w.Header().Clone()
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/challenges", nil)
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	if got := capturedHeaders.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options: got %q want %q", got, "nosniff")
+	}
+	if got := capturedHeaders.Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("X-Frame-Options: got %q want %q", got, "DENY")
+	}
+	if got := capturedHeaders.Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'self'") {
+		t.Fatalf("Content-Security-Policy missing default-src 'self': %q", got)
+	}
+}
+
+func TestHandleTerminalWSReturns503WhenSessionLimitReached(t *testing.T) {
+	t.Parallel()
+
+	registry := buildMinimalChallengeRegistry(t, "basic-workload")
+
+	sem := make(chan struct{}, maxConcurrentTerminals)
+	for i := 0; i < maxConcurrentTerminals; i++ {
+		sem <- struct{}{}
+	}
+	server := &Server{challenges: registry, terminalSem: sem}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/challenges/basic-workload/terminal", nil)
+	req.SetPathValue("id", "basic-workload")
+	recorder := httptest.NewRecorder()
+	server.handleTerminalWS(recorder, req)
+
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected %d, got %d", http.StatusServiceUnavailable, recorder.Code)
+	}
+	if !strings.Contains(recorder.Body.String(), "too many active terminal sessions") {
+		t.Fatalf("unexpected body: %s", recorder.Body.String())
+	}
+}
