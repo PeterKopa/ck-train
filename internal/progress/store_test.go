@@ -144,3 +144,55 @@ func TestStoreGetReturnsCopyOfLastResults(t *testing.T) {
 		t.Fatalf("expected stored result to remain unchanged, got %#v", fresh.LastResults)
 	}
 }
+
+func TestStoreGetReturnsCopyOfTimePointers(t *testing.T) {
+	t.Parallel()
+
+	store, err := NewStore(filepath.Join(t.TempDir(), "progress.json"))
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+
+	if err := store.Start("basic-workload"); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+
+	entry := store.Get("basic-workload")
+	if entry.StartedAt == nil {
+		t.Fatalf("expected StartedAt to be set")
+	}
+	original := *entry.StartedAt
+	*entry.StartedAt = time.Unix(0, 0).UTC()
+
+	fresh := store.Get("basic-workload")
+	if fresh.StartedAt == nil {
+		t.Fatalf("expected StartedAt to be set")
+	}
+	if !fresh.StartedAt.Equal(original) {
+		t.Fatalf("expected stored StartedAt to remain unchanged, got %v want %v", *fresh.StartedAt, original)
+	}
+}
+
+func TestStoreRecordVerificationSnapshotsInputSlice(t *testing.T) {
+	t.Parallel()
+
+	store, err := NewStore(filepath.Join(t.TempDir(), "progress.json"))
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+
+	results := []CheckResult{{ID: "c1", Passed: false}}
+	if err := store.RecordVerification("basic-workload", results, false); err != nil {
+		t.Fatalf("RecordVerification failed: %v", err)
+	}
+
+	results[0].Passed = true
+
+	fresh := store.Get("basic-workload")
+	if len(fresh.LastResults) != 1 {
+		t.Fatalf("expected one stored result, got %#v", fresh.LastResults)
+	}
+	if fresh.LastResults[0].Passed {
+		t.Fatalf("expected stored result to remain unchanged, got %#v", fresh.LastResults)
+	}
+}

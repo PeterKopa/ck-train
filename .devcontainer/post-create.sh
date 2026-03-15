@@ -18,14 +18,14 @@ KIND_CLUSTER_NAME="${CKTRAIN_KIND_CLUSTER:-${WORKSPACE_NAME}-kind}"
 if ! kind get clusters | grep -q "^${KIND_CLUSTER_NAME}$"; then
   echo "[devcontainer] Creating Kind cluster: ${KIND_CLUSTER_NAME} with image ${KIND_NODE_IMAGE}"
   kind create cluster --image "${KIND_NODE_IMAGE}" --config .devcontainer/kindconfig.yaml --name "${KIND_CLUSTER_NAME}"
-
-  # Always export kubeconfig (even if cluster already existed) 
-  # cluster exists but kubeconfig was deleted
-  kind export kubeconfig --name "${KIND_CLUSTER_NAME}"
-
-  # Set kubectl context to use the workspace kubeconfig
-  export KUBECONFIG="/home/vscode/.kube/config"
 fi  
+
+# Always export kubeconfig (even if cluster already existed)
+# cluster exists but kubeconfig was deleted
+kind export kubeconfig --name "${KIND_CLUSTER_NAME}"
+
+# Set kubectl context to use the workspace kubeconfig
+export KUBECONFIG="/home/vscode/.kube/config"
 
 if [ -f go.mod ]; then
   go mod tidy

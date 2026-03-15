@@ -54,6 +54,18 @@ func (s *Store) Get(id string) Entry {
 		return Entry{}
 	}
 
+	if entry.StartedAt != nil {
+		startedAt := *entry.StartedAt
+		entry.StartedAt = &startedAt
+	}
+	if entry.LastCheckedAt != nil {
+		lastCheckedAt := *entry.LastCheckedAt
+		entry.LastCheckedAt = &lastCheckedAt
+	}
+	if entry.SolvedAt != nil {
+		solvedAt := *entry.SolvedAt
+		entry.SolvedAt = &solvedAt
+	}
 	entry.LastResults = append([]CheckResult(nil), entry.LastResults...)
 	return entry
 }
@@ -120,7 +132,7 @@ func (s *Store) RecordVerification(id string, results []CheckResult, solved bool
 	now := time.Now().UTC()
 	entry := s.state.Entries[id]
 	entry.LastCheckedAt = &now
-	entry.LastResults = results
+	entry.LastResults = append([]CheckResult(nil), results...)
 	if solved {
 		entry.SolvedAt = &now
 	}
