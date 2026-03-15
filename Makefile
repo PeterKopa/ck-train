@@ -5,16 +5,16 @@ KIND_CLUSTER_NAME ?= $(or $(CKTRAIN_KIND_CLUSTER),$(notdir $(CURDIR))-kind)
 
 .PHONY: help
 help:
-	@echo "Verfuegbare Targets:"
-	@echo "  make run               - startet ck-train lokal"
-	@echo "  make check             - fuehrt lint, test, vuln-check aus"
-	@echo "  make tilt-check        - prueft Tilt Installation/Setup"
-	@echo "  make cluster-info      - zeigt kubectl cluster-info"
-	@echo "  make get-nodes         - zeigt Nodes"
-	@echo "  make kind-create       - erstellt Kind Cluster ($(KIND_CLUSTER_NAME))"
-	@echo "  make kind-delete       - loescht Kind Cluster ($(KIND_CLUSTER_NAME))"
-	@echo "  make cluster-health    - Kontext/API/Node-Health Check"
-	@echo "  make tilt-up           - startet Tilt"
+	@echo "Available targets:"
+	@echo "  make run               - start ck-train locally"
+	@echo "  make check             - run lint, tests, and vulnerability checks"
+	@echo "  make tilt-check        - verify Tilt installation/setup"
+	@echo "  make cluster-info      - show kubectl cluster-info"
+	@echo "  make get-nodes         - show nodes"
+	@echo "  make kind-create       - create Kind cluster ($(KIND_CLUSTER_NAME))"
+	@echo "  make kind-delete       - delete Kind cluster ($(KIND_CLUSTER_NAME))"
+	@echo "  make cluster-health    - context/API/node health check"
+	@echo "  make tilt-up           - start Tilt"
 
 .PHONY: run
 run:
@@ -39,24 +39,28 @@ kind-delete:
 .PHONY: cluster-health
 cluster-health:
 	@echo "[health] kube context"
-	@CTX="$$(kubectl config current-context 2>&1)" || { echo "[health][error] Kein aktiver kube-context"; echo "$$CTX"; exit 1; }
-	@echo "[health] current-context: $$CTX"
-	@INFO="$$(kubectl cluster-info 2>&1)" || { echo "[health][error] Cluster API nicht erreichbar"; echo "$$INFO"; exit 1; }
+	@CTX="$$(kubectl config current-context 2>&1)" && \
+		echo "[health] current-context: $$CTX" || { \
+			echo "[health][error] No active kube context"; \
+			echo "$$CTX"; \
+			exit 1; \
+		}
+	@INFO="$$(kubectl cluster-info 2>&1)" || { echo "[health][error] Cluster API unreachable"; echo "$$INFO"; exit 1; }
 	@echo "[health] cluster-info ok"
 	@kubectl get nodes -o wide
 	@NOT_READY="$$(kubectl get nodes --no-headers 2>/dev/null | awk '$$2 != "Ready" {print $$1}')"; \
 	if [[ -n "$$NOT_READY" ]]; then \
-		echo "[health][error] Nicht-Ready Nodes gefunden: $$NOT_READY"; \
+		echo "[health][error] Found non-Ready nodes: $$NOT_READY"; \
 		for node in $$NOT_READY; do \
 			echo "[health][diag] node=$$node conditions"; \
 			kubectl get node "$$node" -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\\n"}{end}' || true; \
 			echo "[health][diag] node=$$node non-running pods"; \
 			kubectl get pods -A --field-selector "spec.nodeName=$$node" --no-headers 2>/dev/null | awk '$$4 != "Running" {print $$0}' || true; \
 		done; \
-		echo "[health][hint] Warte 1-2 Minuten nach Cluster-Create oder pruefe CNI/CoreDNS Pods in kube-system."; \
+		echo "[health][hint] Wait 1-2 minutes after cluster creation or check CNI/CoreDNS pods in kube-system."; \
 		exit 1; \
 	fi
-	@echo "[health] OK: API erreichbar und alle Nodes Ready"
+	@echo "[health] OK: API reachable and all nodes Ready"
 
 .PHONY: tilt-up
 tilt-up:

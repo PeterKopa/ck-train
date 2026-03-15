@@ -2,7 +2,9 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -85,7 +87,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	rcFile, err := buildTerminalRC(toolPath)
+	rcFile, err := buildTerminalRC(r.Context(), toolPath)
 	if err != nil {
 		slog.Error("terminal rc build", "challenge", challenge.Metadata.ID, "err", err)
 		_ = conn.WriteMessage(websocket.TextMessage, []byte("[ck-train] Terminal-RC fehlgeschlagen: "+err.Error()+"\r\n"))
@@ -261,10 +263,16 @@ func resolveEditorBinary() (string, string, error) {
 	return "", "", fmt.Errorf("weder vim noch vi gefunden")
 }
 
-func buildTerminalRC(toolDir string) (string, error) {
+func buildTerminalRC(ctx context.Context, toolDir string) (string, error) {
 	kubectlCompletion := filepath.Join(toolDir, "kubectl-completion.bash")
-	output, err := exec.Command("kubectl", "completion", "bash").Output()
+	completionCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	output, err := exec.CommandContext(completionCtx, "kubectl", "completion", "bash").Output()
 	if err != nil {
+		if errors.Is(completionCtx.Err(), context.DeadlineExceeded) {
+			return "", fmt.Errorf("kubectl completion erzeugen: timeout nach %s", 3*time.Second)
+		}
 		return "", fmt.Errorf("kubectl completion erzeugen: %w", err)
 	}
 

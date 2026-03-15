@@ -1,25 +1,29 @@
 {{define "index"}}
 <!DOCTYPE html>
 <html lang="de">
+
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ck-train</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
+
 <body>
   <main class="shell">
     <section class="hero">
       <p class="eyebrow">Kubernetes Exam Trainer</p>
       <h1>Cluster-Labs mit Verifikation</h1>
-      <p class="lead">Loese echte Aufgaben gegen deinen Kind-Cluster, pruefe das Ergebnis gegen Regeln und ziehe bei Bedarf Hinweise oder eine Referenzloesung.</p>
+      <p class="lead">Loese echte Aufgaben gegen deinen Kind-Cluster, pruefe das Ergebnis gegen Regeln und ziehe bei
+        Bedarf Hinweise oder eine Referenzloesung.</p>
     </section>
 
     <section class="panel cluster-panel">
       <div class="cluster-head">
         <div>
           <h2>Cluster Control</h2>
-          <p class="muted">Status deines aktuellen Kubernetes-Kontexts und One-Click Aktionen fuer einen lokalen Kind-Cluster.</p>
+          <p class="muted">Status deines aktuellen Kubernetes-Kontexts und One-Click Aktionen fuer einen lokalen
+            Kind-Cluster.</p>
         </div>
         <div class="cluster-actions">
           <button class="button button-secondary" type="button" id="cluster-refresh">Status aktualisieren</button>
@@ -148,5 +152,6 @@
     loadClusterStatus();
   </script>
 </body>
+
 </html>
 {{end}}

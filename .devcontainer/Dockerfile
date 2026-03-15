@@ -32,6 +32,8 @@ RUN eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)" \
 	golangci-lint \
 	act \
 	govulncheck \
+	helm \
+	copilot-cli \
 	&& brew cleanup --prune=all
 
 USER root

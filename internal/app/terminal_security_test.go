@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +20,7 @@ func TestTerminalSandbox_RejectsCommonEscapeVectors(t *testing.T) {
 		_ = os.RemoveAll(toolPath)
 	})
 
-	rcFile, err := buildTerminalRC(toolPath)
+	rcFile, err := buildTerminalRC(context.Background(), toolPath)
 	if err != nil {
 		t.Fatalf("buildTerminalRC failed: %v", err)
 	}
@@ -209,7 +210,4 @@ func requireTerminalTools(t *testing.T, tools ...string) {
 		t.Skipf("skipping terminal sandbox test because no supported editor is installed: %v", err)
 	}
 
-	if out, err := exec.Command("kubectl", "cluster-info", "--request-timeout=2s").CombinedOutput(); err != nil {
-		t.Skipf("skipping terminal sandbox test because no kubernetes cluster is reachable: %v\n%s", err, out)
-	}
 }

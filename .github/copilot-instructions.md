@@ -53,6 +53,11 @@ The Go HTTP server (`internal/app`) loads challenges from `challenges/` on start
 - Static assets and templates are embedded into the binary at build time (`//go:embed`).
 - The kind cluster name defaults to `ck-train-kind` and is controlled via `$CKTRAIN_KIND_CLUSTER`.
 
+## Language Conventions
+
+- Use the user's preferred language in chat responses.
+- Use English for code, code comments, documentation updates, commit messages, pull request content, issue content, and other GitHub-facing text unless the user explicitly asks otherwise.
+
 ## Documentation State Rules
 
 - `docs/` describes the current implemented state (Ist-Zustand).

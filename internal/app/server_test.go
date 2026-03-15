@@ -2,9 +2,12 @@ package app
 
 import (
 	"context"
+	"html/template"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/PeterKopa/ck-train/internal/challenges"
@@ -63,6 +66,47 @@ func TestResetChallengeFallsBackToSetupApply(t *testing.T) {
 
 	if len(runner.applies) != 1 || !reflect.DeepEqual(runner.applies[0], []string{filepath.Join(baseDir, "setup.yaml")}) {
 		t.Fatalf("unexpected apply calls: %#v", runner.applies)
+	}
+}
+
+func TestChallengeTemplateRendersHintActionsFromSpec(t *testing.T) {
+	t.Parallel()
+
+	templates, err := template.ParseFS(embeddedFiles, "templates/*.html")
+	if err != nil {
+		t.Fatalf("parse templates: %v", err)
+	}
+
+	server := &Server{templates: templates}
+	recorder := httptest.NewRecorder()
+	server.render(recorder, "challenge", challengePageData{
+		Challenge: challenges.Challenge{
+			Metadata: challenges.Metadata{ID: "hint-test", Title: "Hint Test"},
+			Spec: challenges.Spec{
+				Summary:      "summary",
+				Instructions: []string{"step"},
+				Hints: []challenges.Hint{
+					{Title: "Erster Hinweis"},
+					{Title: "Zweiter Hinweis"},
+					{Title: "Dritter Hinweis"},
+				},
+			},
+		},
+	})
+
+	body := recorder.Body.String()
+	for _, snippet := range []string{
+		`data-action="hint" data-hint-level="0">Hinweis: Erster Hinweis</button>`,
+		`data-action="hint" data-hint-level="1">Hinweis: Zweiter Hinweis</button>`,
+		`data-action="hint" data-hint-level="2">Hinweis: Dritter Hinweis</button>`,
+	} {
+		if !strings.Contains(body, snippet) {
+			t.Fatalf("expected rendered challenge template to contain %q, got: %s", snippet, body)
+		}
+	}
+
+	if strings.Contains(body, `data-action="hint-1"`) || strings.Contains(body, `data-action="hint-2"`) {
+		t.Fatalf("expected legacy hard-coded hint actions to be removed, got: %s", body)
 	}
 }
 

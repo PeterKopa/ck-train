@@ -31,8 +31,10 @@
         <button class="button" data-action="start">Starten</button>
         <button class="button button-secondary" data-action="verify">Pruefen</button>
         <button class="button button-secondary" data-action="reset">Reset</button>
-        <button class="button button-ghost" data-action="hint-1">Hinweis 1</button>
-        <button class="button button-ghost" data-action="hint-2">Hinweis 2</button>
+        {{range $index, $hint := .Challenge.Spec.Hints}}
+        <button class="button button-ghost" data-action="hint" data-hint-level="{{$index}}">Hinweis:
+          {{$hint.Title}}</button>
+        {{end}}
         <button class="button button-danger" data-action="solution">Loesung zeigen</button>
       </div>
     </section>
@@ -317,7 +319,7 @@
       contentBox.appendChild(pre);
     }
 
-    async function handleAction(action) {
+    async function handleAction(action, hintLevel) {
       try {
         if (action === 'start' || action === 'reset') {
           await callJson(`/api/challenges/${challengeId}/${action}`, { method: 'POST' });
@@ -333,8 +335,11 @@
           return;
         }
 
-        if (action.startsWith('hint-')) {
-          const level = action.split('-')[1];
+        if (action === 'hint') {
+          const level = Number(hintLevel) + 1;
+          if (!Number.isInteger(level) || level < 1) {
+            throw new Error('ungueltiger Hinweis-Level');
+          }
           const payload = await callJson(`/api/challenges/${challengeId}/hints/${level}`);
           renderContent(`Hinweis ${payload.level}: ${payload.title}`, payload.content);
           return;
@@ -350,7 +355,7 @@
     }
 
     document.querySelectorAll('[data-action]').forEach((button) => {
-      button.addEventListener('click', () => handleAction(button.dataset.action));
+      button.addEventListener('click', () => handleAction(button.dataset.action, button.dataset.hintLevel));
     });
   </script>
 </body>
