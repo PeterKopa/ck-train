@@ -1,0 +1,204 @@
+package challenges
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+type Registry struct {
+	items []Challenge
+	byID  map[string]Challenge
+}
+
+func LoadDir(root string) (*Registry, error) {
+	var items []Challenge
+
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+
+		if entry.IsDir() || strings.ToLower(entry.Name()) != "challenge.yaml" {
+			return nil
+		}
+
+		//nolint:gosec // path comes from filepath.WalkDir under trusted local challenge root.
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+
+		var challenge Challenge
+		if err := yaml.Unmarshal(content, &challenge); err != nil {
+			return fmt.Errorf("parse %s: %w", path, err)
+		}
+
+		challenge.BaseDir = filepath.Dir(path)
+		if err := validateChallenge(challenge); err != nil {
+			return fmt.Errorf("validate %s: %w", path, err)
+		}
+
+		items = append(items, challenge)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].Metadata.Title < items[j].Metadata.Title
+	})
+
+	byID := make(map[string]Challenge, len(items))
+	for _, item := range items {
+		if _, exists := byID[item.Metadata.ID]; exists {
+			return nil, fmt.Errorf("duplicate challenge id %q", item.Metadata.ID)
+		}
+		byID[item.Metadata.ID] = item
+	}
+
+	return &Registry{items: items, byID: byID}, nil
+}
+
+func (r *Registry) List() []Challenge {
+	items := make([]Challenge, len(r.items))
+	copy(items, r.items)
+	return items
+}
+
+func (r *Registry) Get(id string) (Challenge, bool) {
+	challenge, ok := r.byID[id]
+	return challenge, ok
+}
+
+func validateChallenge(challenge Challenge) error {
+	if challenge.Metadata.ID == "" {
+		return fmt.Errorf("metadata.id is required")
+	}
+	if challenge.BaseDir != "" && challenge.Metadata.ID != filepath.Base(challenge.BaseDir) {
+		return fmt.Errorf("metadata.id %q must match directory name %q", challenge.Metadata.ID, filepath.Base(challenge.BaseDir))
+	}
+	if challenge.Metadata.Title == "" {
+		return fmt.Errorf("metadata.title is required")
+	}
+	if challenge.Spec.Solution.File == "" {
+		return fmt.Errorf("spec.solution.file is required")
+	}
+	if len(challenge.Spec.Checks) == 0 {
+		return fmt.Errorf("spec.checks must not be empty")
+	}
+
+	if err := validateChallengePaths(challenge); err != nil {
+		return err
+	}
+
+	checkIDs := make(map[string]struct{}, len(challenge.Spec.Checks))
+	for _, check := range challenge.Spec.Checks {
+		if err := validateCheck(check, checkIDs); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func validateCheck(check Check, seenIDs map[string]struct{}) error {
+	if check.ID == "" {
+		return fmt.Errorf("check id is required")
+	}
+	if _, exists := seenIDs[check.ID]; exists {
+		return fmt.Errorf("duplicate check id %q", check.ID)
+	}
+	seenIDs[check.ID] = struct{}{}
+
+	if check.Type == "" {
+		return fmt.Errorf("check %s: type is required", check.ID)
+	}
+	if strings.TrimSpace(check.Message) == "" {
+		return fmt.Errorf("check %s: message is required", check.ID)
+	}
+	if check.Resource.APIVersion == "" {
+		return fmt.Errorf("check %s: resource apiVersion is required", check.ID)
+	}
+	if check.Resource.Kind == "" || check.Resource.Name == "" {
+		return fmt.Errorf("check %s: resource kind and name are required", check.ID)
+	}
+
+	switch check.Type {
+	case "resource_exists":
+		return nil
+	case "field_equals":
+		if check.Field == "" {
+			return fmt.Errorf("check %s: field is required for field_equals", check.ID)
+		}
+		if check.Value == nil {
+			return fmt.Errorf("check %s: value is required for field_equals", check.ID)
+		}
+	case "container_image":
+		if check.Container == "" {
+			return fmt.Errorf("check %s: container is required for container_image", check.ID)
+		}
+		if check.Value == nil {
+			return fmt.Errorf("check %s: value is required for container_image", check.ID)
+		}
+	case "deployment_available":
+		if check.MinAvailable <= 0 {
+			return fmt.Errorf("check %s: minAvailable must be > 0 for deployment_available", check.ID)
+		}
+	case "service_port":
+		if check.Port <= 0 {
+			return fmt.Errorf("check %s: port must be > 0 for service_port", check.ID)
+		}
+	default:
+		return fmt.Errorf("check %s: unsupported type %q", check.ID, check.Type)
+	}
+
+	return nil
+}
+
+func validateChallengePaths(challenge Challenge) error {
+	paths := []struct {
+		label string
+		path  string
+	}{{label: "spec.solution.file", path: challenge.Spec.Solution.File}}
+
+	for index, hint := range challenge.Spec.Hints {
+		paths = append(paths, struct {
+			label string
+			path  string
+		}{label: fmt.Sprintf("spec.hints[%d].file", index), path: hint.File})
+	}
+
+	for index, path := range challenge.Spec.Setup.Apply {
+		paths = append(paths, struct {
+			label string
+			path  string
+		}{label: fmt.Sprintf("spec.setup.apply[%d]", index), path: path})
+	}
+	for index, path := range challenge.Spec.Reset.Apply {
+		paths = append(paths, struct {
+			label string
+			path  string
+		}{label: fmt.Sprintf("spec.reset.apply[%d]", index), path: path})
+	}
+	for index, path := range challenge.Spec.Reset.Delete {
+		paths = append(paths, struct {
+			label string
+			path  string
+		}{label: fmt.Sprintf("spec.reset.delete[%d]", index), path: path})
+	}
+
+	for _, item := range paths {
+		if _, err := challenge.ResolvePath(item.path); err != nil {
+			return fmt.Errorf("%s: %w", item.label, err)
+		}
+	}
+
+	return nil
+}
