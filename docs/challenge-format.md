@@ -1,0 +1,228 @@
+# Challenge Format
+
+Challenges are self-contained directory packages. The application discovers and
+loads them from the `challenges/` directory at startup. No Go code changes are
+needed to add new challenges — content is entirely data-driven.
+
+---
+
+## Directory Structure
+
+```
+challenges/
+└── <challenge-id>/
+    ├── challenge.yaml        # Required — challenge definition
+    ├── setup/
+    │   └── *.yaml            # Kubernetes manifests applied on start/reset
+    ├── hints/
+    │   ├── level1.md         # Hint files (Markdown), one per level
+    │   └── level2.md
+    └── solution/
+        └── solution.yaml     # Reference solution manifest
+```
+
+All paths inside `challenge.yaml` must be relative to the challenge directory and must not escape it.
+
+---
+
+## `challenge.yaml` Schema
+
+```yaml
+apiVersion: cktrain.dev/v1alpha1
+kind: Challenge
+metadata:
+  id: <string>               # Unique identifier, must match directory name
+  title: <string>            # Human-readable title
+  difficulty: <string>       # beginner | intermediate | advanced
+  tags:
+    - <string>               # e.g. cka, ckad, deployment, service
+
+spec:
+  cluster: kind              # Target cluster type (currently only "kind")
+  summary: <string>          # One-line task description shown in the list view
+  instructions:
+    - <string>               # Step-by-step task description (ordered list)
+
+  setup:
+    apply:
+      - <path>               # Manifests applied when the challenge starts
+  reset:
+    delete:
+      - <path>               # Manifests deleted during reset
+    apply:
+      - <path>               # Optional: manifests re-applied after delete
+
+  hints:
+    - title: <string>        # Short hint title shown in the UI
+      file: <path>           # Path to the Markdown hint file
+
+  solution:
+    file: <path>             # Path to the YAML reference solution
+
+  checks:
+    - <Check>                # List of declarative verification checks
+```
+
+---
+
+## Check Types
+
+Each check in `spec.checks` has a common set of base fields plus type-specific
+fields.
+
+### Common Fields
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `id` | string | yes | Unique identifier within the challenge |
+| `type` | string | yes | Check type (see below) |
+| `message` | string | yes | Human-readable description shown in the UI |
+| `resource` | ResourceRef | yes | The Kubernetes object to inspect |
+
+Check IDs must be unique within `spec.checks`.
+
+### `ResourceRef`
+
+```yaml
+resource:
+  apiVersion: apps/v1       # API group and version
+  kind: Deployment
+  namespace: my-namespace   # Omit for cluster-scoped resources
+  name: my-deployment
+```
+
+---
+
+### `resource_exists`
+
+Passes if the referenced resource can be fetched without a 404.
+
+```yaml
+- id: namespace-exists
+  type: resource_exists
+  message: Namespace exam-basic exists.
+  resource:
+    apiVersion: v1
+    kind: Namespace
+    name: exam-basic
+```
+
+---
+
+### `field_equals`
+
+Passes if a dot-separated field path inside the resource matches an expected
+value. Nested fields are supported (e.g. `spec.template.metadata.labels.app`).
+
+```yaml
+- id: deployment-replicas
+  type: field_equals
+  message: Deployment has exactly 3 replicas.
+  resource:
+    apiVersion: apps/v1
+    kind: Deployment
+    namespace: exam-basic
+    name: web
+  field: spec.replicas
+  value: 3
+```
+
+| Extra field | Type | Description |
+|-------------|------|-------------|
+| `field` | string | Dot-separated path into the resource object |
+| `value` | any | Expected value (string, int, bool) |
+
+---
+
+### `container_image`
+
+Passes if a named container inside a pod template uses the specified image.
+
+```yaml
+- id: container-image
+  type: container_image
+  message: Container web uses nginx:1.27.
+  resource:
+    apiVersion: apps/v1
+    kind: Deployment
+    namespace: exam-basic
+    name: web
+  container: web
+  value: nginx:1.27
+```
+
+| Extra field | Type | Description |
+|-------------|------|-------------|
+| `container` | string | Name of the container inside the pod template |
+| `value` | string | Expected image string (e.g. `nginx:1.27`) |
+
+---
+
+### `deployment_available`
+
+Passes if `status.availableReplicas` is greater than or equal to `minAvailable`.
+
+```yaml
+- id: deployment-available
+  type: deployment_available
+  message: All 3 replicas are available.
+  resource:
+    apiVersion: apps/v1
+    kind: Deployment
+    namespace: exam-basic
+    name: web
+  minAvailable: 3
+```
+
+| Extra field | Type | Description |
+|-------------|------|-------------|
+| `minAvailable` | int | Minimum number of available replicas |
+
+---
+
+### `service_port`
+
+Passes if the Service definition exposes a specific port, optionally also
+checking the target port.
+
+```yaml
+- id: service-port
+  type: service_port
+  message: Service web exposes port 80.
+  resource:
+    apiVersion: v1
+    kind: Service
+    namespace: exam-basic
+    name: web
+  port: 80
+  targetPort: 80        # optional
+```
+
+| Extra field | Type | Description |
+|-------------|------|-------------|
+| `port` | int32 | Service port number |
+| `targetPort` | int32 | Target container port (optional) |
+
+---
+
+## Complete Example
+
+See [challenges/basic-workload/challenge.yaml](../challenges/basic-workload/challenge.yaml)
+for a fully annotated real-world example covering all currently supported check
+types.
+
+---
+
+## Authoring Guidelines
+
+- **ID** must be lowercase, hyphen-separated and match the directory name exactly.
+- **Hints** are revealed incrementally in the UI. Order them from least to most
+  specific. The number of hint levels is not fixed — add as many `hints/levelN.md`
+  files as needed and reference them in order.
+- **Reset** should fully undo all changes a user might have made. Include both
+  the solution manifest and the setup manifests in `reset.delete` so the
+  namespace (and everything in it) is cleanly removed before the setup is
+  re-applied.
+- **Checks** should be ordered roughly from coarse-grained (resource exists) to
+  fine-grained (field values, availability). This makes progressive failure
+  output easier to read.

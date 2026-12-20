@@ -1,0 +1,44 @@
+{
+  "name": "ck-train",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": "..",
+    "args": {
+      "VARIANT": "bookworm"
+    }
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "moby": true,
+      "installDockerBuildx": true,
+      "installDockerComposeSwitch": true
+    }
+  },
+  "runArgs": [
+    // SECURITY: Required for Docker-in-Docker so the devcontainer can run Kind locally.
+    // This grants broad kernel-level privileges to the container.
+    // Use only for trusted local development, not for shared or CI environments.
+    "--privileged",
+    "--cgroupns=host"
+  ],
+  "remoteEnv": {
+    "KUBECONFIG": "/home/vscode/.kube/config",
+    "CKTRAIN_KIND_CLUSTER": "${localWorkspaceFolderBasename}-kind"
+  },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "postStartCommand": "bash .devcontainer/post-start.sh",
+  "remoteUser": "vscode",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "golang.go",
+        "ms-kubernetes-tools.vscode-kubernetes-tools",
+        "ms-azuretools.vscode-docker"
+      ],
+      "settings": {
+        "go.useLanguageServer": true,
+        "editor.formatOnSave": true
+      }
+    }
+  }
+}

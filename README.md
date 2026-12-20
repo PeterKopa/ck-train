@@ -1,1 +1,183 @@
 # ck-train
+
+`ck-train` is a local Kubernetes exam trainer for CKA- and CKAD-style tasks. Instead of knowledge quizzes you get real cluster labs against a kind cluster. Each challenge has:
+
+- an initial cluster state
+- a task description
+- multiple hints
+- a reference solution
+- declarative verification against the live cluster state
+
+The focus is on extensibility: new challenges can be added as data packages without changing any Go code.
+
+## Architecture
+
+The application is intentionally Go-centric:
+
+- `cmd/ck-train`: entry point for the local web server
+- `internal/challenges`: loading and validating YAML-based challenge packages
+- `internal/kube`: setup, reset, and verification logic against Kubernetes
+- `internal/progress`: local progress persistence in JSON
+- `challenges/`: challenge catalogue with setup, hints, and solution per challenge
+
+The current MVP uses:
+
+- Go for backend and web server
+- HTML templates with minimal JavaScript instead of a Node frontend
+- `kubectl` for setup and reset
+- `client-go` for verification
+- kind as the target cluster
+
+## Dev Container (macOS)
+
+The setup is designed for local development with VS Code on macOS.
+
+Prerequisites:
+
+1. Docker Desktop is installed and running.
+2. VS Code has the Dev Containers extension.
+3. The repository is opened inside a devcontainer.
+
+The devcontainer is based on a custom Dockerfile using the Microsoft Go devcontainer image.
+
+`kubectl` and `kind` are installed during the image build via Homebrew, so a rebuild does not need to reinstall them in `postCreate`.
+
+The devcontainer uses docker-in-docker:
+
+- the Docker daemon runs inside the devcontainer
+- `kind` creates its cluster within that daemon
+- the cluster is isolated from the host
+- rebuilding the devcontainer cleanly resets the cluster too
+
+The Docker feature configuration is intentionally slim: Moby with Buildx and Compose-Switch, no extra Git features or host-bound Docker sockets.
+
+Tools available inside the container:
+
+- Go
+- Homebrew
+- isolated Docker daemon
+- `kubectl`
+- `kind`
+- `tilt`
+
+Homebrew is available directly and can be used to install additional CLI tools.
+
+After opening in the container, create a cluster:
+
+```bash
+kind create cluster --name ck-train-kind --config .devcontainer/kindconfig.yaml
+```
+
+Then start the app:
+
+```bash
+go run ./cmd/ck-train
+```
+
+For day-to-day control, prefer Tilt:
+
+```bash
+tilt up
+```
+
+The `Tiltfile` pre-configures the workflow:
+
+- `cluster-health` runs automatically on startup
+- `ck-train-server` starts only after a successful health check
+- manual helper resources: `cluster-info`, `kind-create`, `kind-delete`, `kubectl-get-nodes`
+
+The `Makefile` is available as an optional CLI fallback:
+
+- `make cluster-info`
+- `make kind-create`
+- `make kind-delete`
+- `make get-nodes`
+- `make cluster-health`
+
+The health check provides a quick diagnosis of the context, API reachability, and node-ready status.
+
+The web interface is available at `http://127.0.0.1:8080` by default. `CKTRAIN_ADDR` may be used to change the loopback host or port, but non-loopback bind addresses are rejected intentionally.
+
+Note on isolation:
+
+- The `kind` cluster lives only inside the devcontainer.
+- On your macOS host you will not see this cluster as a normal host cluster.
+- If the cluster breaks, rebuild the devcontainer for a clean restart.
+
+## Local Development without Dev Container
+
+If you prefer to work directly on macOS, you need:
+
+- Go 1.26.1+
+- `kubectl`
+- `kind`
+- Docker Desktop
+
+The same workflow applies:
+
+```bash
+kind create cluster --name ck-train-kind --config .devcontainer/kindconfig.yaml
+go run ./cmd/ck-train
+```
+
+## Challenge Format
+
+Each challenge lives in its own directory, for example:
+
+```text
+challenges/basic-workload/
+	challenge.yaml
+	setup/
+	hints/
+	solution/
+```
+
+`challenge.yaml` describes metadata, setup, reset, hints, the reference solution, and verification rules.
+
+Check types available in the current MVP:
+
+- `resource_exists`
+- `field_equals`
+- `container_image`
+- `deployment_available`
+- `service_port`
+
+These cover a wide range of standard CKA and CKAD tasks declaratively. The verifier engine can be extended with additional check types for more complex labs.
+
+See [docs/challenge-format.md](docs/challenge-format.md) for the full schema reference.
+
+## Adding New Challenges
+
+The intended workflow is data-driven:
+
+1. Create a new directory under `challenges/`.
+2. Write `challenge.yaml` with metadata and checks.
+3. Add setup manifests, hints, and a reference solution.
+4. Start the app and verify the new challenge in the UI.
+
+As long as the task can be described with existing check types, no Go code changes are required.
+
+## Current State
+
+The current MVP already includes:
+
+- a working web interface
+- local progress persistence in `.ck-train-progress.json`
+- a first example challenge `basic-workload`
+- start, reset, verification, hints, and solution flow
+
+## Planned Next Steps
+
+1. More check types for RBAC, probes, ConfigMaps, Ingress, and troubleshooting.
+2. Multiple challenge sets for CKA and CKAD.
+3. An optional cluster adapter so that targets beyond kind can be supported later.
+4. Import and export of progress and custom challenge catalogues.
+
+## Documentation
+
+| Document | Description |
+|----------|-------------|
+| [docs/architecture.md](docs/architecture.md) | System architecture, module overview, data flow |
+| [docs/api.md](docs/api.md) | Full HTTP API reference |
+| [docs/challenge-format.md](docs/challenge-format.md) | Challenge YAML schema and check type reference |
+| [docs/development.md](docs/development.md) | Dev setup, workflow, extending the verifier |
