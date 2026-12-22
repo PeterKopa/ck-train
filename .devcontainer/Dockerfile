@@ -31,6 +31,7 @@ RUN eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)" \
 	vim \
 	golangci-lint \
 	act \
+	actionlint \
 	govulncheck \
 	helm \
 	copilot-cli \

@@ -26,6 +26,7 @@ RUN ${BREW_BIN} install \
 	vim \
 	golangci-lint \
 	act \
+	actionlint \
 	govulncheck \
 	delve \
 	gh \
