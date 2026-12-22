@@ -7,22 +7,9 @@ Users work against a real kind cluster. Challenges are loaded from YAML files â€
 
 ## Where Things Are
 
-| Area | Path |
-|------|------|
-| Entry point | `cmd/ck-train/main.go` |
-| HTTP server & routes | `internal/app/server.go` |
-| In-browser terminal (WebSocket + PTY) | `internal/app/terminal.go` |
-| Cluster status handlers | `internal/app/cluster.go` |
-| Challenge types (Go structs) | `internal/challenges/types.go` |
-| Challenge loader | `internal/challenges/loader.go` |
-| kubectl runner (setup/reset) | `internal/kube/runner.go` |
-| Declarative verifier (client-go) | `internal/kube/verifier.go` |
-| kind cluster lifecycle | `internal/kube/cluster_manager.go` |
-| Progress persistence | `internal/progress/store.go` |
-| HTML templates | `internal/app/templates/` |
-| Static assets (CSS, xterm.js) | `internal/app/static/` |
-| Challenge content packages | `challenges/` |
-| Documentation | `docs/` |
+- Entry point: `cmd/ck-train/main.go`
+- Packages: `internal/app/` (server, terminal, cluster, templates, static), `internal/challenges/` (types, loader), `internal/kube/` (runner, verifier, cluster manager), `internal/progress/` (store)
+- Content and docs: `challenges/` and `docs/` â€” see `docs/architecture.md` for module details
 
 ## Behaviour Rules
 
@@ -50,12 +37,13 @@ The Go HTTP server (`internal/app`) loads challenges from `challenges/` on start
 - Challenge IDs are lowercase and hyphen-separated, matching their directory name under `challenges/`.
 - All paths in `challenge.yaml` are relative to the challenge directory.
 - Static assets and templates are embedded into the binary at build time (`//go:embed`).
-- The kind cluster name defaults to `ck-train-kind` and is controlled via `$CKTRAIN_KIND_CLUSTER`.
+- The kind cluster name defaults to `<repo-directory>-kind` (with fallback `ck-train-kind`) and is overridden via `$CKTRAIN_KIND_CLUSTER`.
 
 ## Language Conventions
 
 - Use the user's preferred language in chat responses.
 - Use English for code, code comments, documentation updates, commit messages, pull request content, issue content, and other GitHub-facing text unless the user explicitly asks otherwise.
+- Use positive, actionable language across written output (GitHub issues, pull request and commit text, documentation, plans, delegation prompts, agent instructions, reviews, and reports): state desired behavior, invariants, and next steps or escalation paths first; keep hard safety boundaries explicit; frame constraints positively where practical without weakening them; and avoid stacked prohibitions.
 
 ## Documentation State Rules
 
@@ -66,4 +54,4 @@ The Go HTTP server (`internal/app`) loads challenges from `challenges/` on start
 
 ## OpenCode Workflow
 
-Use OpenCode V2 only: configuration lives in `opencode.json`, agents in `.opencode/agents/`. The orchestrator owns tasks and delegates to `planner`, `implementer`, `tester`, and `reviewer`, and to `git-manager` for Git and GitHub write operations. Do not add V1 compatibility fields or syntax, and keep model/provider/variant selection outside the repository. Keep credentials and secrets out of the repository and git history. Plans are tracked as GitHub issues: planner drafts the plan, reviewer reviews it, and the orchestrator stores it as an issue. Reviewer also checks every implementation before the task is reported complete. Every agent reports explicitly whether work was completed or what was omitted; the orchestrator reconciles gaps and tells the user when something cannot be implemented or planned.
+Use OpenCode V2 only: configuration lives in `opencode.json`, agents in `.opencode/agents/`, using V2-native fields and syntax. The orchestrator owns tasks and delegates to `planner`, `implementer`, `tester`, and `reviewer`, and to `git-manager` for branch, commit, push, and pull request operations. Keep model/provider/variant selection outside the repository. Keep credentials and secrets out of the repository and git history. Plans are tracked as GitHub issues: planner drafts the plan, reviewer reviews it, and the orchestrator creates or updates the issue via `gh issue create`/`gh issue edit`. Reviewer also checks every implementation before the task is reported complete. Every agent reports explicitly whether work was completed or what was omitted; the orchestrator reconciles gaps and tells the user when something cannot be implemented or planned. Apply the positive-language convention from Language Conventions to agent and delegation instructions.
