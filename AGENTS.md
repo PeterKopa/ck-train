@@ -1,4 +1,4 @@
-# GitHub Copilot Instructions
+# Repository Guidance
 
 ## Project Overview
 
@@ -23,7 +23,6 @@ Users work against a real kind cluster. Challenges are loaded from YAML files â€
 | Static assets (CSS, xterm.js) | `internal/app/static/` |
 | Challenge content packages | `challenges/` |
 | Documentation | `docs/` |
-| Work-in-progress plan | `docs/wip/PLAN.md` |
 
 ## Behaviour Rules
 
@@ -61,8 +60,10 @@ The Go HTTP server (`internal/app`) loads challenges from `challenges/` on start
 ## Documentation State Rules
 
 - `docs/` describes the current implemented state (Ist-Zustand).
-- `docs/wip/` describes planned or target changes that may not be implemented yet (Soll-/Zielzustand).
-- When both differ, treat `docs/` as source of truth for current behavior and `docs/wip/` as roadmap intent.
+- Plans and roadmap target state are tracked as GitHub issues, not in the repository.
 - If implementation changes behavior, API, schema, or UX flows, update the corresponding `docs/` pages in the same change.
-- If roadmap decisions or planned target behavior change, update `docs/wip/` in the same change.
 - Before finishing work, verify that code changes and documentation are consistent.
+
+## OpenCode Workflow
+
+Use OpenCode V2 only: configuration lives in `opencode.json`, agents in `.opencode/agents/`. The orchestrator owns tasks and delegates to `planner`, `implementer`, `tester`, and `reviewer`, and to `git-manager` for Git write operations. Do not add V1 compatibility fields or syntax, and keep model/provider/variant selection outside the repository. Keep credentials and secrets out of the repository and git history. Plans are tracked as GitHub issues: planner drafts the plan, reviewer reviews it, and the orchestrator stores it as an issue. Reviewer also checks every implementation before the task is reported complete. Every agent reports explicitly whether work was completed or what was omitted; the orchestrator reconciles gaps and tells the user when something cannot be implemented or planned.
