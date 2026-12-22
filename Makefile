@@ -72,8 +72,8 @@ check:
 	golangci-lint run ./...
 	@echo "[check] go test"
 	go test ./...
-	@echo "[check] actionlint"
-	actionlint
+	@echo "[check] jactionlint"
+	jactionlint
 	@echo "[check] govulncheck"
 	govulncheck ./...
 	@echo "[check] OK"

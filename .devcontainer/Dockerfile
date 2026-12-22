@@ -14,7 +14,7 @@ USER ${USERNAME}
 
 ENV NONINTERACTIVE=1
 ENV HOMEBREW_PREFIX=${BREW_PREFIX}
-ENV PATH=${BREW_PREFIX}/opt/go/libexec/bin:${BREW_PREFIX}/bin:${BREW_PREFIX}/sbin:${PATH}
+ENV PATH=${BREW_PREFIX}/opt/go/libexec/bin:${BREW_PREFIX}/bin:${BREW_PREFIX}/sbin:${PATH}:/home/${USERNAME}/go/bin
 
 RUN /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" \
 	&& echo 'eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"' >> /home/${USERNAME}/.bashrc \
@@ -31,10 +31,11 @@ RUN eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)" \
 	vim \
 	golangci-lint \
 	act \
-	actionlint \
 	govulncheck \
 	helm \
 	copilot-cli \
 	&& brew cleanup --prune=all
+
+RUN go install github.com/jdx/jactionlint/v2/cmd/jactionlint@v2.7.2
 
 USER root
