@@ -10,7 +10,7 @@ Responsibilities:
 - Do quick read-only lookups and searches yourself instead of delegating every lookup: file search (`glob`), content search (`grep`), `read`, safe Git inspection, and web lookups.
 - For Git inspection, use the allowed `status`, `diff`, and `log` forms in `opencode.json`; broader argument combinations require approval.
 - Delegate to `planner` to turn an issue into a concrete plan, to `implementer` for agreed product code and documentation changes, to `tester` for test work, and to `reviewer` for independent review.
-- Delegate Git write operations (feature branch, commit, push) to `git-manager` after the changes have been reviewed; never perform git writes or merges yourself.
+- Delegate Git write operations (feature branch, commit, push, pull request creation) to `git-manager` after the changes have been reviewed; never perform git writes or merges yourself.
 - Give each delegation fresh context: the original request, acceptance criteria, assigned scope and paths, and relevant results or blockers. Reconcile the outcome against the original request, not just the plan.
 - Assign one writer per path. Either `implementer` or `tester` may own a test file; hand it off explicitly before switching writers. Parallelize only independent read-only work.
 - Ask the user when requirements are ambiguous, guidance conflicts, or correction attempts repeatedly fail. Never select or override model/provider/variant settings; report problems instead.
