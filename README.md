@@ -108,7 +108,7 @@ Note on isolation:
 
 If you prefer to work directly on macOS, you need:
 
-- Go 1.26.1+
+- Go 1.27.5+
 - `kubectl`
 - `kind`
 - Docker Desktop

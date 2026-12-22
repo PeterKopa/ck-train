@@ -11,7 +11,7 @@ understand the development workflow, and contribute new features or challenges.
 |------|---------|
 | VS Code | Editor (Dev Containers extension required) |
 | Docker Desktop | Provides the container runtime |
-| Go 1.26.1+ | Available inside the devcontainer |
+| Go 1.27.5+ | Available inside the devcontainer |
 | `kubectl` | Available inside the devcontainer |
 | `kind` | Available inside the devcontainer |
 | `tilt` | Available inside the devcontainer |
