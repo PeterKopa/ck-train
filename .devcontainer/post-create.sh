@@ -3,7 +3,7 @@ set -euo pipefail
 
 
 echo "[devcontainer] post-install starting"
-export KIND_NODE_IMAGE="kindest/node:v1.35.0"
+export KIND_NODE_IMAGE="kindest/node:v1.37.0"
 
 # Create kind network if it does not exist
 if ! docker network ls --format '{{.Name}}' | grep -q '^kind$'; then
