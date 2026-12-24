@@ -15,7 +15,7 @@ understand the development workflow, and contribute new features or challenges.
 | `kubectl` | Available inside the devcontainer |
 | `kind` | Available inside the devcontainer |
 | `tilt` | Available inside the devcontainer |
-| `arbitre` | Actions workflow linter; installed in the devcontainer via mise from `mise.toml` (pinned `3.1.0`) |
+| `arbitre` | Actions workflow linter; installed in the devcontainer via mise from `mise.toml` (`github:jdx/arbitre` pinned `3.1.0`) |
 
 You do **not** need to install Go, kubectl, kind, or tilt on your host machine —
 everything runs inside the devcontainer.

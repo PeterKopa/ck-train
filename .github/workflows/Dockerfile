@@ -33,7 +33,7 @@ RUN ${BREW_BIN} install \
 	&& ${BREW_BIN} cleanup --prune=all
 COPY --chown=${USERNAME}:${USERNAME} mise.toml /tmp/mise/
 RUN cd /tmp/mise \
-	&& mise install arbitre \
+	&& mise install "github:jdx/arbitre" \
 	&& rm -rf /tmp/mise
 RUN echo 'eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"' >> /home/${USERNAME}/.bashrc \
 	&& echo 'eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"' >> /home/${USERNAME}/.zshrc

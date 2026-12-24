@@ -38,7 +38,7 @@ RUN eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)" \
 
 COPY --chown=${USERNAME}:${USERNAME} mise.toml /tmp/mise/
 RUN cd /tmp/mise \
-	&& mise install arbitre \
+	&& mise install "github:jdx/arbitre" \
 	&& rm -rf /tmp/mise
 
 USER root
