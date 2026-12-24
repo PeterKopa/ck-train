@@ -15,6 +15,53 @@ import (
 	"github.com/PeterKopa/ck-train/internal/kube"
 )
 
+func terminalPrerequisiteUnavailable(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if os.Getenv("CKTRAIN_REQUIRE_TERMINAL_TOOLS") != "" {
+		t.Fatalf(format, args...)
+	}
+	t.Skipf(format, args...)
+}
+
+func TestTerminalPrerequisiteUnavailableHelper(t *testing.T) {
+	const marker = "missing required terminal tool for strict mode check"
+	for _, tc := range []struct {
+		name       string
+		require    string
+		wantStatus string
+		wantFail   bool
+	}{
+		{name: "strict", require: "1", wantStatus: "--- FAIL: TestTerminalPrerequisiteUnavailableSubprocess", wantFail: true},
+		{name: "auto skip", require: "", wantStatus: "--- SKIP: TestTerminalPrerequisiteUnavailableSubprocess"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			//nolint:gosec // test re-executes its own test binary.
+			cmd := exec.Command(os.Args[0], "-test.run=^TestTerminalPrerequisiteUnavailableSubprocess$", "-test.v")
+			cmd.Env = append(os.Environ(),
+				"CKTRAIN_REQUIRE_TERMINAL_TOOLS="+tc.require,
+				"CKTRAIN_TEST_TERMINAL_PREREQUISITE_HELPER=1",
+			)
+			out, err := cmd.CombinedOutput()
+			if !strings.Contains(string(out), marker) || !strings.Contains(string(out), tc.wantStatus) {
+				t.Fatalf("expected %q and %q in subprocess output, got: %s", marker, tc.wantStatus, out)
+			}
+			if tc.wantFail && err == nil {
+				t.Fatalf("expected strict prerequisite check to fail, got success: %s", out)
+			}
+			if !tc.wantFail && err != nil {
+				t.Fatalf("expected local prerequisite check to skip, got %v: %s", err, out)
+			}
+		})
+	}
+}
+
+func TestTerminalPrerequisiteUnavailableSubprocess(t *testing.T) {
+	if os.Getenv("CKTRAIN_TEST_TERMINAL_PREREQUISITE_HELPER") == "" {
+		return
+	}
+	terminalPrerequisiteUnavailable(t, "missing required terminal tool for strict mode check")
+}
+
 type fakeTerminalTools struct {
 	binDir         string
 	kubectlRecord  string
@@ -46,15 +93,15 @@ exit 0
 `
 	teeBin, err := exec.LookPath("tee")
 	if err != nil {
-		t.Skipf("skipping terminal test because tee is not installed: %v", err)
+		terminalPrerequisiteUnavailable(t, "skipping terminal test because tee is not installed: %v", err)
 	}
 	lsBin, err := exec.LookPath("ls")
 	if err != nil {
-		t.Skipf("skipping terminal test because ls is not installed: %v", err)
+		terminalPrerequisiteUnavailable(t, "skipping terminal test because ls is not installed: %v", err)
 	}
 	whoamiBin, err := exec.LookPath("whoami")
 	if err != nil {
-		t.Skipf("skipping terminal test because whoami is not installed: %v", err)
+		terminalPrerequisiteUnavailable(t, "skipping terminal test because whoami is not installed: %v", err)
 	}
 
 	scripts := map[string]string{

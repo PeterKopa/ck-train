@@ -198,12 +198,20 @@ part of `go test ./...`. `whoami` is additionally required for terminal tool
 setup, so for `TestTerminalSandbox_RejectsCommonEscapeVectors` a missing
 `whoami` makes setup fail rather than the test skipping.
 
-The CI `test` job runs `go test ./...` and installs `kubectl`, while it does not
-install a supported editor or explicitly require the terminal sandbox tests to
-run. Because those tests auto-skip when required local binaries are missing, a CI
-run can complete without executing them. Validate terminal changes in an
-environment with the prerequisites present (for example the devcontainer, which
-pins the tools in `mise.toml`) using `go test -v -count=1 ./...` or focused
+The CI `test` job runs `go test ./...` and additionally enforces the terminal
+security suite. Its `Install terminal test prerequisites` step installs `vim`
+and verifies `/bin/bash`, `kubectl`, `tee`, `ls`, `whoami`, and `vim` are
+available. The dedicated `Run terminal security suite` step sets
+`CKTRAIN_REQUIRE_TERMINAL_TOOLS=1` and runs
+`go test ./internal/app -run '^TestTerminal(Sandbox|Security)' -count=1 -v -json`,
+capturing the JSON event stream. CI fails when no matching test records a pass
+or when any matching test is skipped. Because these tests auto-skip locally
+when their prerequisites are missing, a plain `go test ./...` could otherwise
+pass in CI without exercising the terminal security guards.
+
+Validate terminal changes in an environment with the prerequisites present (for
+example the devcontainer, which pins the tools in `mise.toml`) using
+`go test -v -count=1 ./...` or focused
 `go test -v -count=1 -run '^TestTerminal(Sandbox|Security)' ./internal/app`;
 verbose output exposes `SKIP` lines and `-count=1` avoids cached results.
 

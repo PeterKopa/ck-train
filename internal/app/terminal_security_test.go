@@ -643,12 +643,12 @@ func requireTerminalTools(t *testing.T, tools ...string) {
 	t.Helper()
 	for _, tool := range tools {
 		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("skipping terminal sandbox test because %s is not installed", tool)
+			terminalPrerequisiteUnavailable(t, "skipping terminal sandbox test because %s is not installed", tool)
 		}
 	}
 
 	if _, _, err := resolveEditorBinary(); err != nil {
-		t.Skipf("skipping terminal sandbox test because no supported editor is installed: %v", err)
+		terminalPrerequisiteUnavailable(t, "skipping terminal sandbox test because no supported editor is installed: %v", err)
 	}
 
 }

@@ -72,8 +72,51 @@ jobs:
       - name: Install kubectl
         uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
 
+      # The terminal sandbox and security tests skip automatically when their
+      # local prerequisites are missing. A plain `go test ./...` in CI could
+      # therefore pass without ever exercising the terminal security guards.
+      # Install and verify every prerequisite here so the focused suite below
+      # runs its checks instead of skipping them.
+      - name: Install terminal test prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends vim
+          if [ ! -x /bin/bash ]; then
+            echo "missing /bin/bash required by the terminal sandbox tests" >&2
+            exit 1
+          fi
+          for tool in kubectl tee ls whoami vim; do
+            if ! command -v "${tool}" >/dev/null 2>&1; then
+              echo "missing terminal test prerequisite: ${tool}" >&2
+              exit 1
+            fi
+          done
+
       - name: Run tests
         run: go test ./...
+
+      # Run the focused terminal sandbox/security suite uncached and require
+      # evidence from the JSON event stream that tests actually passed and
+      # none were skipped. Without this check, a silent no-op or an automatic
+      # skip could let CI go green without testing the security guards.
+      - name: Run terminal security suite
+        env:
+          CKTRAIN_REQUIRE_TERMINAL_TOOLS: "1"
+        run: |
+          set -euo pipefail
+          report="${RUNNER_TEMP}/terminal-security.json"
+          go test ./internal/app -run '^TestTerminal(Sandbox|Security)' -count=1 -v -json | tee "${report}"
+          passed="$(jq -s '[.[] | select(.Action == "pass" and ((.Test // "") | test("^TestTerminal(Sandbox|Security)")))] | length' "${report}")"
+          if [ "${passed}" -eq 0 ]; then
+            echo "No TestTerminalSandbox/TestTerminalSecurity test passed; CI requires the terminal security suite to run so the security guards are actually exercised." >&2
+            exit 1
+          fi
+          skipped="$(jq -s '[.[] | select(.Action == "skip" and ((.Test // "") | test("^TestTerminal(Sandbox|Security)")))] | length' "${report}")"
+          if [ "${skipped}" -ne 0 ]; then
+            echo "Terminal security suite reported ${skipped} skipped test(s); CI requires these tests to run because they auto-skip locally when prerequisites are missing." >&2
+            exit 1
+          fi
 
   govulncheck:
     name: govulncheck

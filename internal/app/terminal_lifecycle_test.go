@@ -28,7 +28,7 @@ type terminalLifecycleFixture struct {
 func newTerminalLifecycleFixture(t *testing.T) *terminalLifecycleFixture {
 	t.Helper()
 	if _, err := os.Stat("/bin/bash"); err != nil {
-		t.Skipf("skipping terminal lifecycle test because /bin/bash is not available: %v", err)
+		terminalPrerequisiteUnavailable(t, "skipping terminal lifecycle test because /bin/bash is not available: %v", err)
 	}
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
@@ -466,7 +466,7 @@ func TestTerminalLifecycleInputQueueOverflowTerminatesSession(t *testing.T) {
 
 	sleepBin, err := exec.LookPath("sleep")
 	if err != nil {
-		t.Skipf("skipping overflow test because sleep is not installed: %v", err)
+		terminalPrerequisiteUnavailable(t, "skipping overflow test because sleep is not installed: %v", err)
 	}
 	// Completion setup succeeds; ordinary kubectl writes its readiness marker
 	// using a literal shell-quoted path (the interactive restricted shell does
