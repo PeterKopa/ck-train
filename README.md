@@ -49,7 +49,10 @@ The devcontainer uses docker-in-docker:
 - the Docker daemon runs inside the devcontainer
 - `kind` creates its cluster within that daemon
 - the cluster is isolated from the host
-- rebuilding the devcontainer cleanly resets the cluster too
+- Docker-in-Docker state persists in a volume across devcontainer rebuilds, so a
+  healthy kind cluster survives; `post-create` restarts stopped nodes and waits
+  for readiness, recreating the cluster only on failure, node image change, or
+  `kindconfig.yaml` change
 
 The Docker feature configuration is intentionally slim: Moby with Buildx and Compose-Switch, no extra Git features or host-bound Docker sockets.
 
@@ -61,10 +64,12 @@ Tools available inside the container:
 
 Homebrew installs `mise` and is available directly for installing additional CLI tools.
 
-After opening in the container, create a cluster:
+After opening in the container, the devcontainer's `post-create` automatically
+ensures the kind cluster: it creates it when missing and reuses a surviving
+cluster across rebuilds. Check that it is ready:
 
 ```bash
-kind create cluster --name ck-train-kind --config .devcontainer/kindconfig.yaml
+kubectl get nodes
 ```
 
 Then start the app:
@@ -107,7 +112,9 @@ Note on isolation:
 
 - The `kind` cluster lives only inside the devcontainer.
 - On your macOS host you will not see this cluster as a normal host cluster.
-- If the cluster breaks, rebuild the devcontainer for a clean restart.
+- A healthy kind cluster survives a devcontainer rebuild. If the cluster breaks,
+  the next devcontainer start recreates it via the `post-create` fallback, or run
+  `make kind-delete` followed by `make kind-create` for a manual clean reset.
 
 ## Local Development without Dev Container
 

@@ -37,16 +37,21 @@ everything runs inside the devcontainer.
 3. When prompted, click **Reopen in Container** (or run `Dev Containers: Reopen in Container` from the Command Palette).
 
 The devcontainer uses docker-in-docker, so the kind cluster runs fully inside
-the container and is isolated from the host.
+the container and is isolated from the host. Docker state persists across
+container rebuilds, so the cluster survives them.
 
-### 2. Create the kind Cluster
+### 2. Kind Cluster
 
-```bash
-make kind-create
-```
+The devcontainer's `post-create` ensures the kind cluster automatically. It
+creates `ck-train-kind` (or the value of `$CKTRAIN_KIND_CLUSTER`) when the
+cluster is missing and reuses a cluster that survived a rebuild by starting
+stopped nodes and waiting for readiness. It recreates the cluster only when
+reuse fails, the node image changes, or `.devcontainer/kindconfig.yaml` changes.
+On subsequent container starts, `post-start` starts all nodes and checks
+readiness, falling back to `post-create` when needed.
 
-This creates a cluster named `ck-train-kind` (or the value of
-`$CKTRAIN_KIND_CLUSTER`).
+`make kind-create` is available for manual use outside the devcontainer or after
+`make kind-delete`; it is not required on every open or rebuild.
 
 ### 3. Start the Application
 
@@ -355,8 +360,12 @@ To add a new check type:
 
 - The Docker daemon runs **inside** the devcontainer (docker-in-docker).
   The host Docker socket is not mounted.
-- Rebuilding the devcontainer deletes the kind cluster. Run `make kind-create`
-  after each rebuild.
+- The docker-in-docker feature persists `/var/lib/docker` in a Docker volume
+  across container rebuilds, so the kind cluster and its node containers
+  survive. `post-create` restarts stopped nodes and verifies readiness,
+  recreating the cluster only when reuse fails, the node image changes, or
+  `.devcontainer/kindconfig.yaml` changes. Use `make kind-delete` followed by
+  `make kind-create` for a manual clean reset.
 - The base image `mcr.microsoft.com/devcontainers/base:bookworm` is pinned by
   digest in `.devcontainer/Dockerfile` to keep the base image consistent across
   rebuilds. Apt packages, the Homebrew installer, and the `mise` formula remain
