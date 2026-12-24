@@ -15,6 +15,7 @@ understand the development workflow, and contribute new features or challenges.
 | `kubectl` | Available inside the devcontainer |
 | `kind` | Available inside the devcontainer |
 | `tilt` | Available inside the devcontainer |
+| `arbitre` | Actions workflow linter; installed in the devcontainer via mise from `mise.toml` (`github:jdx/arbitre` pinned `3.1.0`) |
 
 You do **not** need to install Go, kubectl, kind, or tilt on your host machine —
 everything runs inside the devcontainer.
@@ -156,6 +157,7 @@ ck-train/
 ├── scripts/              # Helper scripts
 ├── Tiltfile              # Tilt configuration
 ├── Makefile              # CLI targets
+├── mise.toml             # Tool pins (e.g. arbitre)
 └── go.mod
 ```
 
@@ -221,3 +223,5 @@ To add a new check type:
 - Homebrew is available and can be used to install additional CLI tools.
 - `kubectl`, `kind`, and `tilt` are installed during the image build via
   Homebrew, not in `postCreate`, so a rebuild keeps them up to date.
+- mise installs the pinned `arbitre` version during the image build, and the
+  mise shims directory is on `PATH`.

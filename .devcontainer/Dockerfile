@@ -14,7 +14,7 @@ USER ${USERNAME}
 
 ENV NONINTERACTIVE=1
 ENV HOMEBREW_PREFIX=${BREW_PREFIX}
-ENV PATH=${BREW_PREFIX}/opt/go/libexec/bin:${BREW_PREFIX}/bin:${BREW_PREFIX}/sbin:${PATH}:/home/${USERNAME}/go/bin
+ENV PATH=${BREW_PREFIX}/opt/go/libexec/bin:${BREW_PREFIX}/bin:${BREW_PREFIX}/sbin:${PATH}:/home/${USERNAME}/go/bin:/home/${USERNAME}/.local/share/mise/shims
 
 RUN /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" \
 	&& echo 'eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"' >> /home/${USERNAME}/.bashrc \
@@ -33,8 +33,12 @@ RUN eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)" \
 	act \
 	govulncheck \
 	helm \
+	mise \
 	&& brew cleanup --prune=all
 
-RUN go install github.com/jdx/jactionlint/v2/cmd/jactionlint@v2.7.2
+COPY --chown=${USERNAME}:${USERNAME} mise.toml /tmp/mise/
+RUN cd /tmp/mise \
+	&& mise install "github:jdx/arbitre" \
+	&& rm -rf /tmp/mise
 
 USER root
