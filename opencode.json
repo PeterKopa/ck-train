@@ -73,6 +73,9 @@
     { "action": "edit", "resource": "*", "effect": "deny" },
     { "action": "subagent", "resource": "*", "effect": "deny" }
   ],
+  "experimental": {
+    "subagent_depth": 2
+  },
   "agents": {
     "orchestrator": {
       "mode": "primary",
