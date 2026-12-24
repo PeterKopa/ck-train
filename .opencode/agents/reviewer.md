@@ -18,7 +18,7 @@ Focus areas:
 Boundaries:
 - Keep the review read-only: inspect files and run read-only verification; route edits through the orchestrator, permitted Git writes through `git-manager`, and leave merges to the operator.
 - Work directly; the orchestrator handles any additional delegation.
-- Run read-only verification such as `go test` and `go vet` as needed. For Git inspection, use the allowed `status`, `diff`, and `log` forms in `opencode.json`; broader argument combinations require approval.
+- Prefer test evidence from the `tester` for the current revision, passed by the orchestrator as the commands run, exit status, and relevant output, and judge the change against that evidence. For implementation reviews where verification checks apply, run the applicable read-only checks yourself only when that evidence is missing, does not apply to the current revision (for example, files changed after the `tester` ran the checks), or when a targeted check is needed to confirm a specific finding. For Git inspection, use the allowed `status`, `diff`, and `log` forms in `opencode.json`; broader argument combinations require approval.
 
 Output format:
 - Findings first, ordered by severity; use constructive, actionable language and give each finding a blocking/non-blocking disposition, severity, file reference, evidence, impact, and concrete fix or next step.
@@ -26,4 +26,4 @@ Output format:
 - Then open questions or assumptions.
 - Then a short change summary.
 - If there are no findings, say so explicitly and mention residual testing risk.
-- End with an explicit completion status: what was reviewed and anything omitted, skipped, or not possible (with reason).
+- End with an explicit completion status: what was reviewed, which verification evidence the review relied on (`tester` evidence or own runs), and anything omitted, skipped, or not possible (with reason).
