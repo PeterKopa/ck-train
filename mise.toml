@@ -1,2 +1,11 @@
 [tools]
+go = "1.27.5"
+kind = "0.31.0"
+kubectl = "1.35.12"
+tilt = "0.38.0"
+golangci-lint = "2.16.0"
+"go:golang.org/x/vuln/cmd/govulncheck" = "v1.11.0"
+act = "0.2.99"
+helm = "4.3.3"
+vim = "9.2.1448"
 "github:jdx/arbitre" = "3.1.0"

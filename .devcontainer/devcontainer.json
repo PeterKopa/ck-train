@@ -2,13 +2,10 @@
   "name": "ck-train",
   "build": {
     "dockerfile": "Dockerfile",
-    "context": "..",
-    "args": {
-      "VARIANT": "bookworm"
-    }
+    "context": ".."
   },
   "features": {
-    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2.17.0": {
       "moby": true,
       "installDockerBuildx": true,
       "installDockerComposeSwitch": true

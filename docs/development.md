@@ -11,11 +11,15 @@ understand the development workflow, and contribute new features or challenges.
 |------|---------|
 | VS Code | Editor (Dev Containers extension required) |
 | Docker Desktop | Provides the container runtime |
-| Go 1.27.5+ | Available inside the devcontainer |
-| `kubectl` | Available inside the devcontainer |
-| `kind` | Available inside the devcontainer |
-| `tilt` | Available inside the devcontainer |
-| `arbitre` | Actions workflow linter; installed in the devcontainer via mise from `mise.toml` (`github:jdx/arbitre` pinned `3.1.0`) |
+| Go | Available inside the devcontainer via `mise`; version follows the `go` directive in `go.mod` |
+| `kubectl` | Available inside the devcontainer via `mise` |
+| `kind` | Available inside the devcontainer via `mise` |
+| `tilt` | Available inside the devcontainer via `mise` |
+| `arbitre` | Actions workflow linter; installed in the devcontainer via `mise` from `mise.toml` |
+
+Tool versions for the devcontainer (`go`, `kind`, `kubectl`, `tilt`,
+`golangci-lint`, `govulncheck`, `act`, `helm`, `vim`, and `arbitre`) are
+pinned in `mise.toml`.
 
 You do **not** need to install Go, kubectl, kind, or tilt on your host machine —
 everything runs inside the devcontainer.
@@ -157,7 +161,7 @@ ck-train/
 ├── scripts/              # Helper scripts
 ├── Tiltfile              # Tilt configuration
 ├── Makefile              # CLI targets
-├── mise.toml             # Tool pins (e.g. arbitre)
+├── mise.toml             # Pinned devcontainer tools
 └── go.mod
 ```
 
@@ -220,8 +224,30 @@ To add a new check type:
   The host Docker socket is not mounted.
 - Rebuilding the devcontainer deletes the kind cluster. Run `make kind-create`
   after each rebuild.
-- Homebrew is available and can be used to install additional CLI tools.
-- `kubectl`, `kind`, and `tilt` are installed during the image build via
-  Homebrew, not in `postCreate`, so a rebuild keeps them up to date.
-- mise installs the pinned `arbitre` version during the image build, and the
-  mise shims directory is on `PATH`.
+- The base image `mcr.microsoft.com/devcontainers/base:bookworm` is pinned by
+  digest in `.devcontainer/Dockerfile` to keep the base image consistent across
+  rebuilds. Apt packages, the Homebrew installer, and the `mise` formula remain
+  mutable upstream inputs.
+- The image uses two stages: `dev-base` installs the apt packages, Homebrew,
+  `mise` (bootstrapped through Homebrew), and Go; the final stage starts
+  `FROM dev-base` and installs the remaining tools. Changing a tool pin reuses
+  the cached apt, Homebrew, and `mise` bootstrap layers. Both stages copy
+  `mise.toml`, so any pin change re-runs the Go install step in `dev-base`.
+- All dev tools are pinned in `mise.toml` and installed during the image build
+  via `mise`: Go, `kubectl`, `kind`, `tilt`, `golangci-lint`, `govulncheck`,
+  `act`, `helm`, `vim`, and `arbitre`. The final stage links installed commands
+  into `/usr/local/bin`, ahead of the mise shims on the image's default `PATH`.
+  Interactive shells also initialize Homebrew, which prepends Homebrew's
+  directories, while `/usr/local/bin` stays ahead of the mise shims. The links
+  allow commands to run outside the workspace without a project configuration
+  and let the restricted exam terminal's `kubectl` and `vim` wrappers invoke
+  their installed executables directly. The Go version in `mise.toml` matches
+  the `go` directive in `go.mod`, and Go is installed in the user's `mise`
+  data directory rather than through Homebrew.
+- Homebrew bootstraps `mise` and remains available for installing additional
+  CLI tools.
+- The installed commands are available without downloading on first use in
+  non-interactive lifecycle scripts and interactive shells; the mise shims
+  directory remains on `PATH` for workspace use.
+- The docker-in-docker feature is pinned to a concrete version so updates
+  arrive deliberately.
