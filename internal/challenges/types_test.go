@@ -11,7 +11,7 @@ func TestResolvePathAcceptsSymlinkedBaseDir(t *testing.T) {
 
 	root := t.TempDir()
 	realBaseDir := filepath.Join(root, "challenges", "demo")
-	if err := os.MkdirAll(filepath.Join(realBaseDir, "manifests"), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Join(realBaseDir, "manifests"), 0o700); err != nil {
 		t.Fatalf("mkdir manifests: %v", err)
 	}
 	manifestPath := filepath.Join(realBaseDir, "manifests", "setup.yaml")
@@ -44,7 +44,7 @@ func TestResolvePathRejectsSymlinkEscape(t *testing.T) {
 
 	root := t.TempDir()
 	baseDir := filepath.Join(root, "demo")
-	if err := os.MkdirAll(baseDir, 0o750); err != nil {
+	if err := os.MkdirAll(baseDir, 0o700); err != nil {
 		t.Fatalf("mkdir base dir: %v", err)
 	}
 
