@@ -76,6 +76,7 @@ following resources:
 | `kind-delete` | manual | Deletes the kind cluster |
 | `kubectl-get-nodes` | manual | `kubectl get nodes -o wide` |
 | `checks` | manual | Runs linting and tests |
+| `integration-tests` | manual | Runs `make test-integration` after `cluster-health` succeeds |
 
 The server restarts automatically when Go source files, templates, challenge
 files, or `go.mod` change.
@@ -86,6 +87,8 @@ files, or `go.mod` change.
 
 ```bash
 make run            # Start the server
+make test           # Run the cluster-free Go suite
+make test-integration # Run basic-workload on the devcontainer kind cluster
 make check          # Lint + test + vulnerability check
 make cluster-info   # kubectl cluster-info
 make get-nodes      # kubectl get nodes -o wide
@@ -105,7 +108,10 @@ make kind-create CKTRAIN_KIND_CLUSTER=my-cluster
 
 ## Running Tests
 
+Run the cluster-free suite with either command.
+
 ```bash
+make test
 go test ./...
 ```
 
@@ -114,6 +120,21 @@ The tests in `internal/app/terminal_test.go` and
 (origin validation, path escaping, etc.) and do not require a running cluster.
 The sandbox integration tests skip automatically when required local binaries
 such as `kubectl` or a supported editor are not installed.
+
+### Live challenge test
+
+In the running devcontainer, check `kubectl config current-context` against
+`kind-<repo-directory>-kind` (or `kind-$CKTRAIN_KIND_CLUSTER` for a custom cluster).
+Run `make test-integration` from the repository root, then manually trigger
+`integration-tests` in Tilt to repeat the run. Each invocation runs from scratch.
+The live test runs only on request, separately from `make check`.
+
+The command pins the context, checks API and node readiness and creates a fresh
+`ck-train-test-*` namespace. It verifies the unsolved setup, applies the reference
+solution and waits up to two minutes for all nine checks to pass. Failures include
+the pending check IDs and details. The command deletes its namespace by UID even
+on test failure. Confirm each log reports removal and check `kubectl get namespaces`
+after both runs. The existing `exam-basic` exercise and saved progress stay untouched.
 
 ---
 
@@ -126,6 +147,7 @@ ck-train/
 ├── internal/
 │   ├── app/              # HTTP server, terminal WebSocket, cluster handlers
 │   ├── challenges/       # Challenge model (types + loader)
+│   ├── integration/      # Opt-in basic-workload test command
 │   ├── kube/             # kubectl runner, verifier, cluster manager
 │   └── progress/         # Local progress persistence
 ├── challenges/           # Challenge content packages

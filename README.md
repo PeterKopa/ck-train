@@ -85,6 +85,7 @@ The `Tiltfile` pre-configures the workflow:
 - `cluster-health` runs automatically on startup
 - `ck-train-server` starts only after a successful health check
 - manual helper resources: `cluster-info`, `kind-create`, `kind-delete`, `kubectl-get-nodes`
+- manual `integration-tests` runs `make test-integration` after `cluster-health` succeeds
 
 The `Makefile` is available as an optional CLI fallback:
 
@@ -95,6 +96,11 @@ The `Makefile` is available as an optional CLI fallback:
 - `make cluster-health`
 
 The health check provides a quick diagnosis of the context, API reachability, and node-ready status.
+
+Run `make test` anywhere for the cluster-free Go suite. In the running devcontainer,
+use `make test-integration` or trigger **integration-tests** in Tilt to verify
+`basic-workload` in a temporary namespace on the existing kind cluster.
+See [Running tests](docs/development.md#running-tests) for prerequisites and cleanup.
 
 The web interface is available at `http://127.0.0.1:8080` by default. `CKTRAIN_ADDR` may be used to change the loopback host or port, but non-loopback bind addresses are rejected intentionally.
 
