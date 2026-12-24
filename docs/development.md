@@ -162,17 +162,17 @@ via `mise` (not `renovatebot/github-action`) and is configured by
 
 Both triggers run the same job and configuration. A manual run outside the
 weekly slot can open pull requests for eligible updates that satisfy the
-release-age policy without waiting for the weekly run. The job runs only for
-`PeterKopa/ck-train`. Scheduled runs require `main` to remain the default branch
-because the job condition checks `refs/heads/main`. `--ref` selects the workflow
-revision to run, not the base branch Renovate updates; Renovate updates the
-repository's default branch. A manual run can use another branch with
+release-age policy without waiting for the weekly run. The workflow is reusable
+across repositories and passes the current repository via
+`${{ github.repository }}` to Renovate. Scheduled runs execute on the default
+branch, and manual runs can target another branch with
 `gh workflow run renovate.yml --ref <branch>` once the workflow exists on the
-default branch (or from the Actions tab). Scheduled runs log at `info`; pass
-`-f log_level=debug` to enable debug logging. The workflow creates a
-short-lived GitHub App installation token per run with
-`actions/create-github-app-token` and passes it as `RENOVATE_TOKEN` only to the
-Renovate step.
+default branch (or from the Actions tab). `--ref` selects the workflow revision
+to run, not the base branch Renovate updates; Renovate updates the repository's
+default branch. Scheduled runs log at `info`; pass `-f log_level=debug` to enable
+debug logging. The workflow creates a short-lived GitHub App installation token
+per run with `actions/create-github-app-token` and passes it as `RENOVATE_TOKEN`
+only to the Renovate step.
 
 ### Topic groups
 
@@ -232,10 +232,10 @@ the repository variable or secret `RENOVATE_ID`, and store the App private key
 repository secret `RENOVATE_PRIVATE_KEY`. The secret holds the App private key
 content, not a client secret or PAT.
 
-Create a GitHub App with its webhook inactive and install it only on
-`PeterKopa/ck-train`. Grant these repository permissions for this setup
-(Renovate's GitHub App docs also list Administration and Checks, which this
-workflow does not request):
+Create a GitHub App with its webhook inactive and install it on the repositories
+where the workflow runs (for this repository, `PeterKopa/ck-train`). Grant these
+repository permissions for this setup (Renovate's GitHub App docs also list
+Administration and Checks, which this workflow does not request):
 
 - Commit statuses: read/write
 - Contents: read/write
@@ -252,10 +252,11 @@ Contents read/write, Issues read/write, Pull requests read/write, Workflows
 read/write, Commit statuses read/write, and Dependabot alerts read.
 
 The workflow mints a short-lived installation token per run with
-`actions/create-github-app-token`; the token expires after one hour or is revoked
-after the job and is passed as the `RENOVATE_TOKEN` environment variable only to
-the Renovate step. No PAT or manual installation-token rotation is needed.
-Protect the App private key and rotate or revoke it if compromised.
+`actions/create-github-app-token`, scoping it to the current repository with the
+dynamic owner and repository inputs; the token expires after one hour or is
+revoked after the job and is passed as the `RENOVATE_TOKEN` environment variable
+only to the Renovate step. No PAT or manual installation-token rotation is
+needed. Protect the App private key and rotate or revoke it if compromised.
 Workflow-file updates are supported.
 
 Vulnerability-alert pull requests additionally require GitHub's dependency graph

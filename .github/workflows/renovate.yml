@@ -26,7 +26,6 @@ jobs:
     name: Renovate
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.repository == 'PeterKopa/ck-train' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main')
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,6 +38,8 @@ jobs:
         with:
           client-id: ${{ vars.RENOVATE_ID || secrets.RENOVATE_ID }}
           private-key: ${{ secrets.RENOVATE_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-issues: write
           permission-pull-requests: write
@@ -55,6 +56,6 @@ jobs:
         run: renovate
         env:
           RENOVATE_TOKEN: ${{ steps.app-token.outputs.token }}
-          RENOVATE_REPOSITORIES: PeterKopa/ck-train
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
           RENOVATE_ONBOARDING: 'false'
           LOG_LEVEL: ${{ inputs.log_level || 'info' }}
