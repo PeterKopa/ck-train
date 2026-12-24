@@ -38,10 +38,14 @@ func TestResetChallengeUsesResetApplyWhenPresent(t *testing.T) {
 		t.Fatalf("resetChallenge failed: %v", err)
 	}
 
-	if len(runner.deletes) != 1 || !reflect.DeepEqual(runner.deletes[0], []string{filepath.Join(baseDir, "reset-delete.yaml")}) {
+	resolvedBaseDir, err := filepath.EvalSymlinks(baseDir)
+	if err != nil {
+		t.Fatalf("resolve base dir: %v", err)
+	}
+	if len(runner.deletes) != 1 || !reflect.DeepEqual(runner.deletes[0], []string{filepath.Join(resolvedBaseDir, "reset-delete.yaml")}) {
 		t.Fatalf("unexpected delete calls: %#v", runner.deletes)
 	}
-	if len(runner.applies) != 1 || !reflect.DeepEqual(runner.applies[0], []string{filepath.Join(baseDir, "reset-apply.yaml")}) {
+	if len(runner.applies) != 1 || !reflect.DeepEqual(runner.applies[0], []string{filepath.Join(resolvedBaseDir, "reset-apply.yaml")}) {
 		t.Fatalf("unexpected apply calls: %#v", runner.applies)
 	}
 }
@@ -67,7 +71,11 @@ func TestResetChallengeFallsBackToSetupApply(t *testing.T) {
 		t.Fatalf("resetChallenge failed: %v", err)
 	}
 
-	if len(runner.applies) != 1 || !reflect.DeepEqual(runner.applies[0], []string{filepath.Join(baseDir, "setup.yaml")}) {
+	resolvedBaseDir, err := filepath.EvalSymlinks(baseDir)
+	if err != nil {
+		t.Fatalf("resolve base dir: %v", err)
+	}
+	if len(runner.applies) != 1 || !reflect.DeepEqual(runner.applies[0], []string{filepath.Join(resolvedBaseDir, "setup.yaml")}) {
 		t.Fatalf("unexpected apply calls: %#v", runner.applies)
 	}
 }
