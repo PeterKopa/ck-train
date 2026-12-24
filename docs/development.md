@@ -216,8 +216,10 @@ pass in CI without exercising the terminal security guards.
 
 The CI `lint` job installs the mise-pinned `golangci-lint` from `mise.toml`
 (same version as the devcontainer) and runs `golangci-lint run ./...`. The CI
-`govulncheck` job likewise installs the mise-pinned `govulncheck` from
-`mise.toml` (same version as the devcontainer) and runs `govulncheck ./...`.
+`govulncheck` job installs both the mise-pinned Go toolchain and the
+mise-pinned `govulncheck` from `mise.toml` (same versions as the devcontainer)
+and runs `govulncheck ./...`; govulncheck's Go backend requires the
+mise-managed Go toolchain instead of a separate setup-go installation.
 
 Validate terminal changes in an environment with the prerequisites present (for
 example the devcontainer, which pins the tools in `mise.toml`) using
