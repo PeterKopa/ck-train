@@ -229,7 +229,8 @@ merging stays manual.
 Renovate authenticates with a dedicated GitHub App. Store the App Client ID as
 the repository variable or secret `RENOVATE_ID`, and store the App private key
 (`.pem`, from the App settings Credentials → Key pairs → New key) as the
-repository secret `RENOVATE_PRIVATE_KEY`.
+repository secret `RENOVATE_PRIVATE_KEY`. The secret holds the App private key
+content, not a client secret or PAT.
 
 Create a GitHub App with its webhook inactive and install it only on
 `PeterKopa/ck-train`. Grant these repository permissions for this setup
@@ -252,9 +253,10 @@ read/write, Commit statuses read/write, and Dependabot alerts read.
 
 The workflow mints a short-lived installation token per run with
 `actions/create-github-app-token`; the token expires after one hour or is revoked
-after the job and is passed as `RENOVATE_TOKEN` only to the Renovate step. No
-PAT or manual installation-token rotation is needed. Protect the App private key
-and rotate or revoke it if compromised. Workflow-file updates are supported.
+after the job and is passed as the `RENOVATE_TOKEN` environment variable only to
+the Renovate step. No PAT or manual installation-token rotation is needed.
+Protect the App private key and rotate or revoke it if compromised.
+Workflow-file updates are supported.
 
 Vulnerability-alert pull requests additionally require GitHub's dependency graph
 and Dependabot alerts to be enabled on the repository; token permissions alone
