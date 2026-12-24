@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended"],
+  "extends": ["config:recommended", "mergeConfidence:age-confidence-badges"],
   "enabledManagers": [
     "gomod",
     "mise",
@@ -11,7 +11,7 @@
   ],
   "minimumReleaseAge": "7 days",
   "vulnerabilityAlerts": {
-    "minimumReleaseAge": "7 days"
+    "minimumReleaseAge": null
   },
   "customManagers": [
     {
@@ -42,6 +42,16 @@
       "datasourceTemplate": "docker",
       "depNameTemplate": "renovate",
       "packageNameTemplate": "ghcr.io/renovatebot/renovate"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^mise\\.toml$/"],
+      "matchStrings": [
+        "(?:^|\\n)vim = \"(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\"(?:\\n|$)"
+      ],
+      "datasourceTemplate": "conda",
+      "depNameTemplate": "vim",
+      "packageNameTemplate": "conda-forge/vim"
     }
   ],
   "packageRules": [
@@ -136,8 +146,13 @@
       "groupSingleUpdates": true,
       "separateMajorMinor": false,
       "separateMinorPatch": false,
-      "matchManagers": ["mise"],
+      "matchManagers": ["custom.regex"],
       "matchDepNames": ["vim"]
+    },
+    {
+      "matchManagers": ["mise"],
+      "matchDepNames": ["vim"],
+      "enabled": false
     },
     {
       "groupName": "kubernetes-tooling",

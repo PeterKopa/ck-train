@@ -183,16 +183,27 @@ Renovate opens one pull request per topic:
 - **Renovate engine** — its own group for the `renovate-version` pin in
   `.github/workflows/renovate.yml`.
 
+### Merge Confidence
+
+`config:recommended` includes the `mergeConfidence:age-confidence-badges` preset,
+and `renovate.json` also lists it explicitly so the selection remains in place
+if the recommended preset changes. It shows the Renovate Merge Confidence
+**Age** and **Confidence** columns for eligible patch, minor, and major updates
+from the `go` datasource, which in this repository covers Go modules and
+`govulncheck`. Other dependencies such as Docker, GitHub Actions, mise tool
+lookups, and conda do not receive these columns. The columns are informational
+and do not affect grouping, release-age requirements, or merging.
+
 ### Release-age policy and merging
 
-`minimumReleaseAge: "7 days"` applies repo-wide to regular updates and to
-vulnerability alerts through `vulnerabilityAlerts.minimumReleaseAge`. Security
-updates from vulnerability alerts remain separate pull requests outside the
-topic groups (not grouped, no automerge). Only three configured lookups use
-`minimumReleaseAgeBehaviour: "timestamp-optional"`: Dockerfile digest updates,
-the docker-in-docker feature, and the Renovate engine may be proposed with a
-warning when no release timestamp is available; all other updates require a
-release timestamp.
+`minimumReleaseAge: "7 days"` applies to regular updates. Vulnerability alerts
+explicitly set `vulnerabilityAlerts.minimumReleaseAge: null`, so security fixes
+are proposed immediately instead of waiting 7 days; they remain separate pull
+requests outside the topic groups (not grouped, no automerge). Only three
+configured lookups use `minimumReleaseAgeBehaviour: "timestamp-optional"`:
+Dockerfile digest updates, the docker-in-docker feature, and the Renovate engine
+may be proposed with a warning when no release timestamp is available; all other
+updates require a release timestamp.
 
 Updates inside the release-age window appear as pending in the Dependency
 Dashboard issue. To request a pending update, select it in the Dependency

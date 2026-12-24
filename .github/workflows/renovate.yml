@@ -28,4 +28,4 @@ jobs:
         env:
           RENOVATE_REPOSITORIES: PeterKopa/ck-train
           RENOVATE_ONBOARDING: 'false'
-          LOG_LEVEL: debug
+          LOG_LEVEL: info
