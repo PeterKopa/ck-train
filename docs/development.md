@@ -143,6 +143,92 @@ after both runs. The existing `exam-basic` exercise and saved progress stay unto
 
 ---
 
+## Dependency Updates (Renovate)
+
+Renovate runs self-hosted through `renovatebot/github-action` in
+`.github/workflows/renovate.yml` and is configured in `renovate.json`.
+
+### Schedule and manual runs
+
+- Weekly on Friday at 12:00 `Europe/Berlin`.
+- On demand from the Actions tab or with:
+
+  ```bash
+  gh workflow run renovate.yml --ref main
+  ```
+
+Both triggers run the same job and configuration. A manual run outside the
+weekly slot can open pull requests for eligible updates that satisfy the
+release-age policy without waiting for the weekly run. The job runs only for
+`PeterKopa/ck-train` on `refs/heads/main`, and `RENOVATE_TOKEN` is passed only
+to the Renovate step.
+
+### Topic groups
+
+Renovate opens one pull request per topic:
+
+- **Go toolchain** — updates the `go` directive in `go.mod` and the `go` pin in
+  `mise.toml` together.
+- **Go modules (without Kubernetes)** — non-Kubernetes `require` and `indirect`
+  modules.
+- **Kubernetes modules** — `k8s.io/**` and `sigs.k8s.io/**` modules.
+- **Kubernetes tooling** — `kind`, `kubectl`, and `kindest/node`.
+- **GitHub Actions** — all `uses:` references, keeping their SHA pins and
+  version comments.
+- **Devcontainer/Images** — the docker-in-docker feature and the base image
+  digest.
+- **Individual tools** — one group each for `govulncheck`, `arbitre`,
+  `golangci-lint`, `tilt`, `helm`, `act`, and `vim`. The `govulncheck` update
+  moves the pins in `ci.yml` and `mise.toml` together.
+- **Renovate engine** — its own group for the `renovate-version` pin in
+  `.github/workflows/renovate.yml`.
+
+### Release-age policy and merging
+
+`minimumReleaseAge: "7 days"` applies repo-wide to regular updates and to
+vulnerability alerts through `vulnerabilityAlerts.minimumReleaseAge`. Security
+updates from vulnerability alerts remain separate pull requests outside the
+topic groups (not grouped, no automerge). Only three configured lookups use
+`minimumReleaseAgeBehaviour: "timestamp-optional"`: Dockerfile digest updates,
+the docker-in-docker feature, and the Renovate engine may be proposed with a
+warning when no release timestamp is available; all other updates require a
+release timestamp.
+
+Updates inside the release-age window appear as pending in the Dependency
+Dashboard issue. To request a pending update, select it in the Dependency
+Dashboard and start a run manually with `gh workflow run renovate.yml --ref main`
+(or from the Actions tab). Renovate has no automerge and no approval workflow;
+merging stays manual.
+
+### Credentials
+
+Store a repository secret named `RENOVATE_TOKEN`. A fine-grained personal access
+token limited to `PeterKopa/ck-train` needs:
+
+- Contents, Pull requests, Issues, Workflows, and Commit statuses: read/write
+- Metadata and Dependabot alerts: read
+
+Vulnerability-alert pull requests additionally require GitHub's dependency graph
+and Dependabot alerts to be enabled on the repository; token permissions alone
+are not sufficient.
+
+If fine-grained token limitations block workflow updates or CI on bot pull
+requests, use a classic PAT with `repo` and `workflow` scopes instead. A GitHub
+App installed only on this repository is an alternative once the workflow is
+extended to mint a short-lived installation token for each run.
+
+### Configuration changes and new tools
+
+The `renovate-config` job in `.github/workflows/ci.yml` runs
+`renovate-config-validator --strict --no-global renovate.json` with the pinned
+Renovate engine version and checks that the paired pins match: `go` in `go.mod`
+with `go` in `mise.toml`, and govulncheck in `ci.yml` with `mise.toml`.
+
+Pin new dev tools in `mise.toml` and add a matching group in `renovate.json` so
+their updates arrive as their own topic pull request.
+
+---
+
 ## Project Layout
 
 ```
