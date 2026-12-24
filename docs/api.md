@@ -6,12 +6,82 @@ response bodies where applicable.
 
 Base URL (local development): `http://localhost:8080`
 
-For all mutating `POST` endpoints and the progress-tracking hint/solution `GET`
-endpoints, the server requires a trusted loopback browser origin. `Origin`
-must resolve to the same local loopback host/port/scheme as the request; if
-`Origin` is absent, a same-origin loopback `Referer` is accepted as fallback.
-Requests without a trusted browser origin are rejected with `403` and
-`{ "ok": false, "error": "trusted same-origin request required" }`.
+## Trust Model and Origin Policy
+
+This API is for local, single-user training with the server bound to a loopback
+address. Loopback binding and origin checks provide browser CSRF protection,
+not authentication: any local process or user in the same network namespace can
+send a matching loopback `Origin`. Use a dedicated or disposable kind cluster
+and keep shared deployments behind separate authentication and access controls.
+
+For all `POST` endpoints, the progress-tracking hint/solution `GET` endpoints,
+and the terminal WebSocket upgrade, the server requires a trusted loopback
+browser source:
+
+- A non-empty `Origin` is evaluated first. If it does not match, the request is
+  rejected even when a `Referer` would match.
+- If `Origin` is absent or empty, a non-empty `Referer` is used as fallback.
+- If both are absent or empty, the request is rejected with `403` and
+  `{ "ok": false, "error": "trusted same-origin request required", "requestId": "<id>" }`.
+- The source URL must use the same `http`/`https` scheme as the request, a
+  loopback hostname (`localhost`, `127.0.0.1`, or `::1`), and the same port as
+  the request after default-port normalization (`80` for `http`, `443` for
+  `https`). Loopback aliases are equivalent when scheme and port match.
+- The request `Host` itself must also be a loopback host.
+
+Examples for a request to `http://127.0.0.1:8080`:
+
+| Header | Result |
+|--------|--------|
+| `Origin: http://localhost:8080` | Accepted (loopback alias, same scheme/port) |
+| `Origin: http://127.0.0.1:8080` | Accepted (same host/scheme/port) |
+| `Origin: http://localhost:9090` | Rejected (port mismatch) |
+| `Origin: https://localhost:8080` | Rejected (scheme mismatch) |
+| `Origin: http://example.com:8080` | Rejected (non-loopback source) |
+| `Origin: null` | Rejected (no valid loopback host) |
+| No `Origin`; `Referer: http://localhost:8080/challenges/basic-workload` | Accepted (same-origin fallback) |
+
+The WebSocket upgrade uses this same loopback-equivalence policy.
+
+---
+
+## Request IDs, Errors, and Response Policy
+
+The server generates a request correlation ID for each request and returns it
+in the `X-Request-ID` response header, including on error responses. JSON error
+bodies include the matching `requestId`. Client-supplied values are not relied
+on for correlation.
+
+All JSON error responses use a stable client-facing `error` message:
+
+```json
+{ "ok": false, "error": "<stable message>", "requestId": "<id>" }
+```
+
+Client errors are sanitized and omit raw command output and internal error text.
+Server logs record the request ID, operation, error type/category, and safe
+classification metadata for command failures (such as binary, operation, exit
+code, and stderr/stdout presence flags). Raw stderr/stdout and arbitrary error
+text are deliberately not logged to avoid leaking secrets.
+
+Responses also include these browser headers:
+
+| Header | Value |
+|--------|-------|
+| `X-Content-Type-Options` | `nosniff` |
+| `X-Frame-Options` | `DENY` |
+| `Referrer-Policy` | `same-origin` (preserves same-origin `Referer` fallback) |
+| `Cross-Origin-Opener-Policy` | `same-origin` |
+| `Cross-Origin-Resource-Policy` | `same-origin` |
+| `Content-Security-Policy` | `default-src 'self'; script-src 'self' 'nonce-<nonce>'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'` |
+
+External scripts are same-origin and inline scripts require the per-response
+nonce. Inline styles remain allowed for UI compatibility; tightening
+`style-src` requires verifying the rendered pages without inline styles.
+`connect-src 'self'` covers same-origin WebSocket connections.
+
+Hint and solution responses set `Cache-Control: no-store`, including when the
+origin check rejects the request.
 
 ---
 
@@ -31,7 +101,9 @@ Requests without a trusted browser origin are rejected with `403` and
 ### Start a Challenge
 
 Applies the challenge's setup manifests to the cluster and records the start
-time in the progress store.
+time in the progress store. The configured kind target is validated before the
+apply; a target mismatch or validation error fails closed without cluster
+mutation.
 
 ```
 POST /api/challenges/{id}/start
@@ -52,7 +124,7 @@ POST /api/challenges/{id}/start
 **Response — error**
 
 ```json
-{ "ok": false, "error": "<message>" }
+{ "ok": false, "error": "<message>", "requestId": "<id>" }
 ```
 
 | Status | Condition |
@@ -60,7 +132,7 @@ POST /api/challenges/{id}/start
 | `403` | Missing or untrusted browser origin (`Origin` / `Referer`) |
 | `200` | Setup applied successfully |
 | `404` | Challenge ID not found |
-| `502` | `kubectl apply` failed |
+| `502` | Kind target validation or `kubectl apply` failed |
 | `500` | Progress store write failed |
 
 ---
@@ -74,6 +146,8 @@ all reset manifests) and then re-applies `reset.apply` when present. If
 The reset call records a new reset attempt (`startedAt` is refreshed) and clears
 only the last verification snapshot (`lastCheckedAt`, `lastResults`). Existing
 progress markers like `hintLevel`, `solutionViewed`, and `solvedAt` are kept.
+The kind target is validated once for the operation and the same target
+snapshot is used for both the delete and apply steps.
 
 ```
 POST /api/challenges/{id}/reset
@@ -91,8 +165,9 @@ POST /api/challenges/{id}/reset
 
 ### Verify a Challenge
 
-Runs all declarative checks defined in the challenge against the live cluster
-and returns per-check results.
+Validates the configured kind target and runs all declarative checks defined
+in the challenge against that target, returning per-check results. A target
+mismatch or validation error fails closed without verification.
 
 ```
 POST /api/challenges/{id}/verify
@@ -140,8 +215,16 @@ POST /api/challenges/{id}/verify
 | `passed` | bool | Whether the check succeeded |
 | `detail` | string | Optional failure reason |
 
-`403` is returned when the request does not present a trusted same-origin
-`Origin` or `Referer` header.
+**Response — error**
+
+| Status | Condition |
+|--------|-----------|
+| `403` | Missing or untrusted browser origin (`Origin` / `Referer`) |
+| `404` | Challenge ID not found |
+| `500` | Progress store write failed |
+| `502` | Kind target validation or cluster access failed |
+
+`403` uses the stable error envelope with a matching `requestId`.
 
 ---
 
@@ -172,7 +255,9 @@ GET /api/challenges/{id}/hints/{level}
 ```
 
 `403` is returned when the request does not present a trusted same-origin
-`Origin` or `Referer` header.
+`Origin` or `Referer` header. `GET` is required; other methods, including
+`HEAD`, return `405` without recording progress. Hint responses set
+`Cache-Control: no-store`, including on rejected requests.
 
 **Response — error**
 
@@ -181,6 +266,7 @@ GET /api/challenges/{id}/hints/{level}
 | `400` | Hint level is not a positive integer |
 | `403` | Missing or untrusted browser origin (`Origin` / `Referer`) |
 | `404` | Challenge or hint level not found |
+| `405` | Method other than `GET` |
 | `500` | Progress store write failed |
 
 ---
@@ -209,7 +295,9 @@ GET /api/challenges/{id}/solution
 ```
 
 `403` is returned when the request does not present a trusted same-origin
-`Origin` or `Referer` header.
+`Origin` or `Referer` header. `GET` is required; other methods, including
+`HEAD`, return `405` without recording progress. Solution responses set
+`Cache-Control: no-store`, including on rejected requests.
 
 **Response — error**
 
@@ -217,19 +305,61 @@ GET /api/challenges/{id}/solution
 |--------|-----------|
 | `403` | Missing or untrusted browser origin (`Origin` / `Referer`) |
 | `404` | Challenge ID not found |
+| `405` | Method other than `GET` |
 | `500` | Reading the solution or writing progress failed |
 
 ---
 
 ### Open Terminal (WebSocket)
 
-Upgrades the connection to a WebSocket and spawns a sandboxed bash PTY for
-the given challenge. Only same-origin and localhost origins are permitted.
+Upgrades the connection to a WebSocket and spawns a restricted bash PTY for
+the given challenge. The upgrade uses the [same loopback-equivalence origin
+policy](#trust-model-and-origin-policy): the request source must be a trusted
+loopback `Origin`/`Referer` with matching scheme and normalized port. The
+handler validates the trusted request source first, rejecting with `403` and
+JSON `"trusted same-origin request required"`, and then validates the full
+standard WebSocket handshake before acquiring a session slot, target snapshot,
+or creating tool and sandbox directories:
+
+- `GET` method and HTTP/1.1 or later.
+- `Connection` containing the `upgrade` token and `Upgrade` containing the
+  `websocket` token (case-insensitive token matching).
+- `Sec-WebSocket-Version: 13`.
+- A valid base64-encoded 16-byte `Sec-WebSocket-Key`.
+
+Malformed or non-upgrade handshake requests before setup receive `426` with
+JSON `"websocket upgrade required"` and an `Upgrade: websocket` response header.
 
 ```
 GET /api/challenges/{id}/terminal
 Upgrade: websocket
 ```
+
+The shell uses a server-controlled per-session training kubeconfig scoped to
+the intended kind cluster with no exec credential plugins. Its `kubectl` wrapper
+rejects arguments that override that kubeconfig or target — including
+`--kuberc`, `--proxy-url`, and `--as-user-extra`, normalized underscore and
+shorthand variants, and grouped short-option forms — and fails closed on
+unrecognized options before the command and during completion handling. Kubectl
+dispatches from the challenge runner and terminal wrapper/completion run with
+kuberc preferences disabled (`KUBERC=off`, `KUBECTL_KUBERC=false`). The
+restricted shell and editor wrappers are learning guardrails, not OS-level
+isolation.
+
+**Limits and lifecycle**
+
+- At most five terminal sessions run concurrently; additional requests receive
+  `503`.
+- Client messages are limited to 64 KiB. Resize requests clamp to 500 columns by
+  250 rows.
+- Input delivery is bounded; if the input queue fills, the server terminates the
+  session with cleanup instead of silently dropping input.
+- The server bounds writes with deadlines and uses periodic ping/pong
+  heartbeats with read deadlines to detect unresponsive peers.
+- When the shell exits, the peer closes or becomes unresponsive, or input
+  overflows, the server closes the connection, terminates the shell, closes the
+  PTY, removes the temporary sandbox, tool directory, and training kubeconfig,
+  and releases the session slot.
 
 **WebSocket message protocol**
 
@@ -249,8 +379,6 @@ Client messages are JSON-encoded. Server output is streamed as raw PTY bytes.
 
 - Binary WebSocket frames containing the PTY output stream.
 - Some startup and error messages may be sent as text frames.
-
-The connection is closed by the server when the shell process exits.
 
 ---
 
@@ -293,10 +421,15 @@ GET /api/cluster/status
     "currentContext": "kind-ck-train-kind",
     "clusterReachable": false,
     "kindClusterExists": true,
-    "message": "kubectl [cluster-info] fehlgeschlagen: ..."
+    "message": "kubernetes API is not reachable"
   }
 }
 ```
+
+`status.message` is a stable client-facing summary. Server logs record the
+request ID, cluster name, reachability, and safe error classification metadata
+for failed operations; raw command output and credentials are not returned or
+logged.
 
 ---
 
@@ -305,6 +438,8 @@ GET /api/cluster/status
 Creates a kind cluster named by `$CKTRAIN_KIND_CLUSTER`.
 If unset, the default is `<repo-directory>-kind` (falling back to
 `ck-train-kind` when the current directory cannot be determined).
+Use a cluster name matching `[A-Za-z0-9._-]+`; Make and Tilt validate that
+pattern before invoking kind.
 When `.devcontainer/kindconfig.yaml` exists, it is used automatically unless `$CKTRAIN_KIND_CONFIG` overrides it.
 
 ```
@@ -364,8 +499,16 @@ POST /api/cluster/kind/delete
 All API error responses follow this structure:
 
 ```json
-{ "ok": false, "error": "<human-readable message>" }
+{ "ok": false, "error": "<stable client-facing message>", "requestId": "<id>" }
 ```
+
+The `X-Request-ID` response header and the body's `requestId` identify the same
+server-generated correlation ID. Client errors use stable sanitized messages;
+server logs record the request ID, operation, error type/category, and safe
+classification metadata for command failures (such as binary, operation, exit
+code, and stderr/stdout presence flags). Raw stderr/stdout and arbitrary error
+text are deliberately not logged to avoid leaking secrets. HTML error responses
+use a generic error status and do not expose internal details.
 
 The HTTP status code reflects the error category:
 
@@ -374,5 +517,7 @@ The HTTP status code reflects the error category:
 | `400` | Bad request / invalid input |
 | `403` | Forbidden — trusted same-origin request required |
 | `404` | Resource not found |
+| `405` | Method not allowed for this endpoint |
+| `426` | Upgrade Required — a valid WebSocket upgrade is required (`Upgrade: websocket` response header) |
 | `500` | Internal server error |
-| `502` | Bad Gateway — downstream tool (kubectl / kind) failed |
+| `502` | Bad Gateway — kind target validation or downstream tool (kubectl / kind) failed |

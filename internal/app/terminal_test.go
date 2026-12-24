@@ -9,7 +9,7 @@ import (
 func TestNewTerminalShellCommand_UsesRestrictedBash(t *testing.T) {
 	t.Parallel()
 
-	cmd := newTerminalShellCommand("/tmp/shell.rc", "/tmp/sandbox", "/tmp/tools", "challenge-1")
+	cmd := newTerminalShellCommand("/tmp/shell.rc", "/tmp/sandbox", "/tmp/tools", "challenge-1", "/tmp/approved-kubeconfig")
 
 	if cmd.Path != "/bin/bash" {
 		t.Fatalf("expected /bin/bash, got %q", cmd.Path)
@@ -34,7 +34,7 @@ func TestNewTerminalShellCommand_UsesRestrictedBash(t *testing.T) {
 func TestNewTerminalShellCommand_RestrictsPathToToolDir(t *testing.T) {
 	t.Parallel()
 
-	cmd := newTerminalShellCommand("/tmp/shell.rc", "/tmp/sandbox", "/tmp/tools", "challenge-abc")
+	cmd := newTerminalShellCommand("/tmp/shell.rc", "/tmp/sandbox", "/tmp/tools", "challenge-abc", "/tmp/approved-kubeconfig")
 
 	pathValue, ok := envLastValue(cmd.Env, "PATH")
 	if !ok {
@@ -75,24 +75,41 @@ func TestNewTerminalShellCommand_RestrictsPathToToolDir(t *testing.T) {
 	if challengeValue != "challenge-abc" {
 		t.Fatalf("unexpected challenge id env: got %q", challengeValue)
 	}
+
+	kubeconfigValue, ok := envLastValue(cmd.Env, "KUBECONFIG")
+	if !ok || kubeconfigValue != "/tmp/approved-kubeconfig" {
+		t.Fatalf("expected dedicated KUBECONFIG, got %q (found=%t)", kubeconfigValue, ok)
+	}
 }
 
-func TestFormatTerminalInputForLog_EscapesControlChars(t *testing.T) {
-	t.Parallel()
+func TestTerminalSecurityShellEnvUsesOnlyDedicatedKubeconfig(t *testing.T) {
+	t.Setenv("KUBECONFIG", "/ambient/kubeconfig")
+	t.Setenv("KUBERNETES_MASTER", "https://ambient.invalid")
+	t.Setenv("KUBERC", "/ambient/kuberc.yaml")
+	t.Setenv("KUBECTL_KUBERC", "true")
 
-	got := formatTerminalInputForLog("ls\n\x1b[31mboom\x1b[0m\t")
+	env := terminalShellEnv("/tmp/sandbox", "/tmp/tools", "challenge-abc", "/tmp/training-kubeconfig")
+	joined := strings.Join(env, "\n")
 
-	if !strings.HasPrefix(got, "\"") || !strings.HasSuffix(got, "\"") {
-		t.Fatalf("expected quoted value, got %q", got)
+	if strings.Contains(joined, "/ambient/") || strings.Contains(joined, "KUBERNETES_MASTER=") {
+		t.Fatalf("ambient cluster config leaked into shell env: %s", joined)
 	}
-	if !strings.Contains(got, `\n`) {
-		t.Fatalf("expected newline to be escaped, got %q", got)
+	for _, want := range []string{"KUBECONFIG=/tmp/training-kubeconfig", "KUBERC=off", "KUBECTL_KUBERC=false"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %q in shell env: %s", want, joined)
+		}
 	}
-	if !strings.Contains(got, `\t`) {
-		t.Fatalf("expected tab to be escaped, got %q", got)
+	kubeconfigValues := 0
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "KUBECONFIG=") {
+			kubeconfigValues++
+			if entry != "KUBECONFIG=/tmp/training-kubeconfig" {
+				t.Fatalf("unexpected KUBECONFIG entry: %q", entry)
+			}
+		}
 	}
-	if !strings.Contains(got, `\x1b`) {
-		t.Fatalf("expected ANSI escape to be escaped, got %q", got)
+	if kubeconfigValues != 1 {
+		t.Fatalf("expected exactly one KUBECONFIG entry, got %d", kubeconfigValues)
 	}
 }
 

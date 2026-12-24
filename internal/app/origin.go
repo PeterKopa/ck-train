@@ -1,7 +1,6 @@
 package app
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -9,12 +8,11 @@ import (
 
 func sameOriginMutationMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isSensitiveContentRequest(r) {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		if requiresTrustedRequestSource(r) && !hasTrustedRequestSource(r) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			if err := json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "trusted same-origin request required"}); err != nil {
-				return
-			}
+			writeJSONError(w, r, http.StatusForbidden, "trusted same-origin request required", "operation", "origin_check")
 			return
 		}
 

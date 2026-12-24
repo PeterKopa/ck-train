@@ -4,6 +4,16 @@
 a [kind](https://kind.sigs.k8s.io/) cluster. This document describes how the
 application is structured and how its major components interact.
 
+`ck-train` is designed for local, single-user training with the server bound to
+a loopback address (`localhost`, `127.0.0.1`, or `::1`). Browser-origin checks
+on protected HTTP endpoints and the terminal WebSocket are CSRF mitigations, not
+authentication: a local process or user in the same network namespace can
+connect with a matching loopback `Origin`. The terminal's restricted shell and
+editor wrappers are learning guardrails, not OS-level isolation; they do not
+create a separate UID, filesystem, or namespace boundary. Use the app and its
+cluster in a trusted devcontainer or local account, and keep challenge content
+to reviewed operational input.
+
 ---
 
 ## High-Level Overview
@@ -61,32 +71,73 @@ xterm.js terminal and a thin UI layer.
 
 | File | Responsibility |
 |------|----------------|
-| `server.go` | Route registration, request handlers, logging middleware |
-| `terminal.go` | WebSocket handler that spawns a sandboxed bash pty |
+| `server.go` | Route registration, request handlers, logging, request IDs, and security headers |
+| `origin.go` | Same-origin request-source checks for HTTP and WebSocket |
+| `terminal.go` | WebSocket handler that spawns a restricted bash pty with a per-session training kubeconfig |
 | `cluster.go` | Handlers for cluster status, kind create/delete |
 
 Templates and static assets (CSS, xterm.js) are **embedded** into the binary
 at compile time via `//go:embed`, so no separate file serving step is needed.
 
-#### Logging Middleware
+#### Logging, Request IDs, and Error Policy
 
-Every HTTP request is logged via Go's structured `slog` package. The log level
-is automatically adjusted based on the response status:
+Every HTTP request is logged via Go's structured `slog` package with a
+server-generated request correlation ID, method, path, status, and duration.
+The same ID is returned to clients in the `X-Request-ID` response header. The
+log level is automatically adjusted based on the response status:
 
 - `< 400` → `INFO`
 - `400–499` → `WARN`
 - `≥ 500` → `ERROR`
 
+Client-facing JSON errors use a stable sanitized message plus the matching
+`requestId`. Server logs record the request ID, operation, error type/category,
+and safe classification metadata for command failures (binary, operation, exit
+code, and stderr/stdout presence flags). Raw command stderr/stdout and
+arbitrary error text are deliberately not logged to avoid leaking secrets.
+HTML render errors return a generic `500` response.
+
+Responses include `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+`Referrer-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin`,
+`Cross-Origin-Resource-Policy: same-origin`, and a nonce-based Content Security
+Policy. Hint and solution handlers require `GET`, reject other methods
+(including `HEAD`) with `405` before recording progress, and their responses
+carry `Cache-Control: no-store`, including when the origin check rejects the
+request.
+
 #### In-Browser Terminal
 
 Each challenge page can open an interactive terminal that runs inside the
 server process. A WebSocket connection is upgraded and a PTY (`creack/pty`) is
-allocated. The shell is a sandboxed `bash` instance:
+allocated. Before acquiring a session slot, selecting a target snapshot, or
+creating tool and sandbox directories, the handler validates the trusted
+loopback request source (rejecting with `403` JSON `"trusted same-origin request
+required"`) and the full standard WebSocket handshake requirements: `GET`,
+HTTP/1.1 or later, `Connection` containing the `upgrade` token, `Upgrade`
+containing the `websocket` token, `Sec-WebSocket-Version: 13`, and a valid
+base64-encoded 16-byte `Sec-WebSocket-Key`. Malformed or non-upgrade handshake
+requests receive `426` JSON `"websocket upgrade required"` with an `Upgrade:
+websocket` response header. The shell is a restricted `bash` instance with
+learning guardrails:
 
-- A temporary working directory is created per session.
+- A temporary working directory is created per session and used as `HOME`.
 - `PATH` is restricted to a custom tool directory that exposes wrappers for
-       `kubectl`, `tee`, `ls`, `vim`/`vi` and a blocked `git` shim.
-- The sandbox is cleaned up when the WebSocket connection is closed.
+  `kubectl`, `tee`, `ls`, `whoami`, `vim`/`vi`, and a blocked `git` shim.
+- Each session receives a server-controlled, non-writable training kubeconfig
+  scoped to the intended kind cluster with no exec credential plugins. The
+  `kubectl` wrapper rejects arguments that override the training kubeconfig or
+  target — including `--kuberc`, `--proxy-url`, and `--as-user-extra`,
+  normalized underscore and shorthand variants, and grouped short-option forms
+  — and fails closed on unrecognized options before the command and during
+  completion handling. Kubectl dispatches from the terminal wrapper and
+  completion helper run with kuberc preferences disabled (`KUBERC=off`,
+  `KUBECTL_KUBERC=false`).
+- The sandbox directory, tool directory, training kubeconfig, PTY, and session
+  slot are cleaned up when the session ends.
+
+These restrictions are not OS-level isolation. The shell and editor processes
+run with the server user's UID and can reach anything the OS permissions allow;
+Vim's restricted mode (`-Z`) does not provide a filesystem boundary.
 
 The WebSocket protocol uses JSON messages from client to server and streams raw
 PTY output back to the browser:
@@ -96,7 +147,14 @@ PTY output back to the browser:
 | `input` | client → server | `data` (string) |
 | `resize` | client → server | `cols`, `rows` (uint16) |
 
-Server → client output is sent as WebSocket text or binary frames containing the PTY byte stream.
+Server → client output is sent as WebSocket text or binary frames containing the
+PTY byte stream. The handler limits concurrent terminal sessions, caps client
+messages at 64 KiB, clamps resize requests, bounds writes with deadlines, and
+uses ping/pong heartbeats with read deadlines to detect unresponsive clients.
+Input delivery is bounded; when the input queue fills, the server terminates
+the session and runs cleanup instead of silently discarding input. When the
+shell exits or the peer becomes unresponsive, the server closes the
+connection, cleans up session resources, and releases the PTY and session slot.
 
 ### `internal/challenges` — Challenge Model
 
@@ -113,15 +171,36 @@ challenge's `BaseDir` and rejects path escapes.
 
 | File | Responsibility |
 |------|----------------|
-| `runner.go` | Runs `kubectl apply` and `kubectl delete` for setup/reset manifests |
-| `verifier.go` | Uses `client-go` dynamic client to evaluate declarative checks |
+| `runner.go` | Runs `kubectl apply` and `kubectl delete` for setup/reset manifests against a validated target snapshot |
+| `verifier.go` | Uses `client-go` dynamic client bound to the operation's target snapshot to evaluate declarative checks |
 | `cluster_manager.go` | Kind cluster lifecycle — create, delete, status |
+
+#### Target Binding
+
+Before mutating or verifying cluster state, each start, reset, or verify
+operation resolves one validated target snapshot from the kubeconfig. The
+snapshot requires the expected kind context (`kind-<cluster>`), the context's
+cluster entry to match the intended kind cluster, and a reachable API server.
+Start and reset use that single snapshot for every delete and apply step, and
+progress is recorded only after all cluster operations succeed. Start, reset,
+and verification requests therefore fail closed before cluster access when the
+active context does not match the configured kind target.
+
+Target validation covers kubeconfig selection and API reachability; it does not
+establish provider provenance or independently attest that the API server is a
+specific kind-managed process. The server does not keep an ambient cached
+verifier between operations, so an external context switch cannot silently
+retarget a later request. Kubectl commands dispatched by the runner use a
+sanitized environment pinned to the target snapshot with ambient cluster
+configuration removed and kuberc preferences disabled (`KUBERC=off`,
+`KUBECTL_KUBERC=false`). Cluster status and tooling discovery use diagnostic
+commands and are not validated challenge dispatches.
 
 #### Verifier
 
-The verifier builds a `dynamic.Interface` plus a `RESTMapper` from the default
-kubeconfig on startup. Each `Check` in a challenge is dispatched to a type-
-specific evaluator:
+The verifier builds a `dynamic.Interface` plus a `RESTMapper` from the
+validated operation target snapshot. Each `Check` in a challenge is dispatched
+to a type-specific evaluator:
 
 | Check type | What is evaluated |
 |------------|-------------------|
@@ -150,7 +229,7 @@ and no additional database dependency.
 Browser                 Server                  Cluster
    │                       │                      │
    │  POST /api/{id}/start │                      │
-   ├──────────────────────►│                      │
+   ├──────────────────────►│ validate kind target │
    │                       │  kubectl apply       │
    │                       │  setup manifests     │
    │                       ├─────────────────────►│
@@ -166,7 +245,7 @@ Browser                 Server                  Cluster
 Browser                 Server                   Cluster
    │                       │                       │
    │  POST /api/{id}/verify│                       │
-   ├──────────────────────►│                       │
+   ├──────────────────────►│ validate kind target  │
    │                       │  dynamic.Get() ×N     │
    │                       ├──────────────────────►│
    │                       │◄──────────────────────┤

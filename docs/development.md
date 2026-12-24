@@ -21,9 +21,16 @@ understand the development workflow, and contribute new features or challenges.
 Tool versions for the devcontainer (`go`, `kind`, `kubectl`, `tilt`,
 `golangci-lint`, `govulncheck`, `act`, `helm`, `vim`, `arbitre`, and Renovate as
 `npm:renovate` with its mise-managed Node runtime) are pinned in `mise.toml`.
+The base image is digest-pinned; the Homebrew HEAD installer and Debian apt
+packages and Homebrew formulas/bottles remain intentional mutable upstream
+inputs. See [Devcontainer Notes](#devcontainer-notes).
 
 You do **not** need to install Go, kubectl, kind, or tilt on your host machine —
 everything runs inside the devcontainer.
+
+The devcontainer uses Docker-in-Docker with `--privileged` and
+`--cgroupns=host`, so use it only for trusted local development, not shared or
+untrusted environments.
 
 ---
 
@@ -36,15 +43,19 @@ everything runs inside the devcontainer.
 2. Clone the repository and open it in VS Code.
 3. When prompted, click **Reopen in Container** (or run `Dev Containers: Reopen in Container` from the Command Palette).
 
-The devcontainer uses docker-in-docker, so the kind cluster runs fully inside
-the container and is isolated from the host. Docker state persists across
+The devcontainer uses docker-in-docker, so the Docker daemon and kind cluster
+state run inside the devcontainer and are separated from the host Docker
+socket. The container runs privileged (`--privileged` and `--cgroupns=host`)
+to support Docker-in-Docker; treat it as a trusted local development
+environment, not a host security boundary. Docker state persists across
 container rebuilds, so the cluster survives them.
 
 ### 2. Kind Cluster
 
 The devcontainer's `post-create` ensures the kind cluster automatically. It
-creates `ck-train-kind` (or the value of `$CKTRAIN_KIND_CLUSTER`) when the
-cluster is missing and reuses a cluster that survived a rebuild by starting
+creates the configured kind cluster (the value of `$CKTRAIN_KIND_CLUSTER`,
+defaulting to `<workspace>-kind`) when the cluster is missing and reuses a
+cluster that survived a rebuild by starting
 stopped nodes and waiting for readiness. It recreates the cluster only when
 reuse fails, the node image changes, or `.devcontainer/kindconfig.yaml` changes.
 On subsequent container starts, `post-start` starts all nodes and checks
@@ -73,6 +84,36 @@ go run ./cmd/ck-train
 
 ---
 
+## Trust Model and Local Security Boundaries
+
+`ck-train` targets local, single-user training. The server binds to a loopback
+address, and its browser-origin checks mitigate cross-site requests; they do
+not authenticate local processes in the same network namespace. Run the app and
+its cluster in a trusted local account or devcontainer, and prefer a
+disposable kind cluster and dedicated training kubeconfig over a valuable
+kubeconfig.
+
+The in-browser terminal provides learning guardrails, not OS-level isolation:
+the restricted shell, tool wrappers, and Vim restricted mode (`-Z`) do not create
+a separate UID, filesystem, or namespace boundary. Commands and the editor run
+with the server user's UID and can access what OS permissions allow. Each
+terminal session receives a server-controlled training kubeconfig without exec
+credential plugins, and its `kubectl` wrapper rejects overrides of that
+kubeconfig or target (including `--kuberc`, `--proxy-url`, and
+`--as-user-extra`, normalized underscore/shorthand variants, and grouped
+short-option forms) and fails closed on unrecognized options before the command
+and during completion handling. Sanitized kubectl dispatch paths disable kuberc
+preferences (`KUBERC=off`, `KUBECTL_KUBERC=false`): runner apply/delete, the
+terminal wrapper and completion helper, and the integration health check.
+Diagnostic commands such as cluster status and tooling discovery are not
+validated challenge dispatches and do not use that sanitized environment.
+
+Challenge packages are trusted operational content. Review imported setup,
+reset, and solution manifests before use, and run unfamiliar content only
+against a disposable kind cluster.
+
+---
+
 ## Tilt Workflow
 
 Tilt is the primary development controller. The `Tiltfile` defines the
@@ -83,14 +124,18 @@ following resources:
 | `cluster-health` | auto on start | Verifies context, API, and node readiness |
 | `ck-train-server` | file change | Runs the server; depends on `cluster-health` |
 | `cluster-info` | manual | `kubectl cluster-info` |
-| `kind-create` | manual | Creates the kind cluster |
-| `kind-delete` | manual | Deletes the kind cluster |
+| `kind-create` | manual | Creates the validated kind cluster (name passed via resource environment) |
+| `kind-delete` | manual | Deletes the validated kind cluster (name passed via resource environment) |
 | `kubectl-get-nodes` | manual | `kubectl get nodes -o wide` |
 | `checks` | manual | Runs linting and tests |
-| `integration-tests` | manual | Runs `make test-integration` after `cluster-health` succeeds |
+| `integration-tests` | manual | Runs `make test-integration` with the validated cluster name after `cluster-health` succeeds |
 
 The server restarts automatically when Go source files, templates, challenge
-files, or `go.mod` change.
+files, or `go.mod` change. Tilt validates the effective cluster name before
+defining resources and passes it to `make` through the resource environment
+rather than interpolating it into a shell command. `make tilt-up` resolves and
+validates the same cluster name and exports it as `CKTRAIN_KIND_CLUSTER`
+before starting Tilt, so Tilt and the Make targets use one validated target.
 
 ---
 
@@ -109,11 +154,28 @@ make cluster-health # Full health check (context, API, node readiness)
 make tilt-up        # Start Tilt
 ```
 
-The cluster name defaults to `<repo-directory>-kind` and can be overridden:
+The cluster name defaults to `<repo-directory>-kind` (falling back to
+`ck-train-kind` when the directory-derived name is not valid) and can be
+overridden:
 
 ```bash
 make kind-create CKTRAIN_KIND_CLUSTER=my-cluster
+make kind-create KIND_CLUSTER_NAME=my-cluster
+CKTRAIN_KIND_CLUSTER=my-cluster make kind-create
 ```
+
+Precedence is a direct `KIND_CLUSTER_NAME` override (Make command-line or
+environment), then `CKTRAIN_KIND_CLUSTER`, then the derived
+`<repo-directory>-kind` default. The Makefile and Tiltfile validate the full
+name against `[A-Za-z0-9._-]+` before command construction or export; invalid
+overrides fail before any kind command runs. Make captures override values as
+data, validates them in the recipe shell, and quotes every use (help output,
+kind commands using `--name=<value>`, and the `test-integration` and `tilt-up`
+exports). Tilt validates the name before defining resources and passes it
+through the resource environment. `kind`, Docker, and Kubernetes naming can
+impose narrower rules than this ASCII pattern, so prefer lowercase
+DNS-label-style names (letters, digits, and hyphens) without leading or trailing
+separators.
 
 ---
 
@@ -128,9 +190,11 @@ go test ./...
 
 The tests in `internal/app/terminal_test.go` and
 `internal/app/terminal_security_test.go` cover the WebSocket terminal sandbox
-(origin validation, path escaping, etc.) and do not require a running cluster.
-The sandbox integration tests skip automatically when required local binaries
-such as `kubectl` or a supported editor are not installed.
+(origin validation, path escaping, and related security invariants) and do not
+require a running cluster. The sandbox integration tests skip automatically
+when required local binaries (`kubectl`, `tee`, `ls`, `whoami`, or a supported
+editor) are missing; when those prerequisites are available they run
+automatically as part of `go test ./...`.
 
 ### Live challenge test
 
@@ -140,12 +204,20 @@ Run `make test-integration` from the repository root, then manually trigger
 `integration-tests` in Tilt to repeat the run. Each invocation runs from scratch.
 The live test runs only on request, separately from `make check`.
 
-The command pins the context, checks API and node readiness and creates a fresh
-`ck-train-test-*` namespace. It verifies the unsolved setup, applies the reference
-solution and waits up to two minutes for all nine checks to pass. Failures include
-the pending check IDs and details. The command deletes its namespace by UID even
-on test failure. Confirm each log reports removal and check `kubectl get namespaces`
-after both runs. The existing `exam-basic` exercise and saved progress stay untouched.
+The live command requires an explicit target: it pins the expected kind context,
+verifies the context references the matching kind cluster, writes a temporary
+kubeconfig snapshot for the run, checks API and node readiness, and creates a
+fresh `ck-train-test-*` namespace. Its kubectl readiness dispatch uses a
+sanitized environment with ambient cluster configuration removed and kuberc
+preferences disabled (`KUBERC=off`, `KUBECTL_KUBERC=false`). App start, reset,
+and verify operations use the same validated target snapshot model and fail
+closed on a context mismatch or unreachable API. The command verifies the
+unsolved setup, applies the reference solution and waits up to two minutes for
+all nine checks to pass.
+Failures include the pending check IDs and details. The command deletes its
+namespace by UID even on test failure. Confirm each log reports removal and
+check `kubectl get namespaces` after both runs. The existing `exam-basic`
+exercise and saved progress stay untouched.
 
 ---
 
@@ -279,6 +351,17 @@ govulncheck in `ci.yml` with `mise.toml`.
 Pin new dev tools in `mise.toml` with a matching group in `renovate.json` so
 their updates arrive as their own topic pull request.
 
+### Mise npm trust-policy exclusion
+
+`mise.toml` keeps `trust_policy_excludes = ["@yarnpkg/libzip@3.2.2"]` for the
+`npm:renovate` tool. This is a reviewed, package-version-scoped exemption for
+mise's embedded aube `trustPolicy=no-downgrade` check: the exact
+`@yarnpkg/libzip@3.2.2` release has weaker trust evidence than an earlier
+release. Review the exemption when Renovate's version or dependency graph
+changes, and test with a clean `mise install`; remove it once the resolved graph
+no longer triggers the check. Keep any replacement scoped to a reviewed package
+version (`<package>@<version>`) rather than a bare package name.
+
 ---
 
 ## Project Layout
@@ -329,6 +412,9 @@ ck-train/
    ```
 
 3. Write `challenge.yaml` following the schema in [docs/challenge-format.md](challenge-format.md).
+   Include the exact schema identity values `apiVersion: cktrain.dev/v1alpha1`,
+   `kind: Challenge`, and `spec.cluster: kind`; the loader rejects missing or
+   unsupported values with field-specific errors.
 
 4. Restart the server (or let Tilt pick up the change). The new challenge
    appears automatically in the list view.
@@ -352,7 +438,8 @@ To add a new check type:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CKTRAIN_KIND_CLUSTER` | `<repo-directory>-kind` | Kind cluster name used by Tilt, Make, and the app |
+| `CKTRAIN_KIND_CLUSTER` | `<repo-directory>-kind` | Kind cluster name used by Tilt, Make, and the app; must match `[A-Za-z0-9._-]+` |
+| `KIND_CLUSTER_NAME` | unset | Direct Make/Tilt override with higher precedence than `CKTRAIN_KIND_CLUSTER`; must match `[A-Za-z0-9._-]+` |
 
 ---
 
@@ -368,8 +455,9 @@ To add a new check type:
   `make kind-create` for a manual clean reset.
 - The base image `mcr.microsoft.com/devcontainers/base:bookworm` is pinned by
   digest in `.devcontainer/Dockerfile` to keep the base image consistent across
-  rebuilds. Apt packages, the Homebrew installer, and the `mise` formula remain
-  mutable upstream inputs.
+  rebuilds. The Homebrew installer intentionally follows upstream `HEAD` as an
+  accepted mutable bootstrap input. Debian apt packages and the Homebrew `mise`
+  formula/bottle remain intentional mutable upstream inputs.
 - The image uses two stages: `dev-base` installs the apt packages, Homebrew,
   `mise` (bootstrapped through Homebrew), and Go; the final stage starts
   `FROM dev-base` and installs the remaining tools. Changing a tool pin reuses
@@ -392,5 +480,25 @@ To add a new check type:
 - The installed commands are available without downloading on first use in
   non-interactive lifecycle scripts and interactive shells; the mise shims
   directory remains on `PATH` for workspace use.
+- The final image stage remains under `USER ${USERNAME}` (`vscode`), so the
+  image default runtime user matches `remoteUser: vscode` in `devcontainer.json`.
+  Root is used during the earlier apt installation step in `dev-base`; the final
+  build stage runs as `${USERNAME}` and uses `sudo ln` to link installed tool
+  binaries into `/usr/local/bin`, while the image default runtime user remains
+  `vscode`. Because the container also uses `--privileged` and `--cgroupns=host`
+  for Docker-in-Docker, treat it as a trusted-local-development environment only,
+  not a host security boundary. Changing the runtime user or the image stages
+  requires verifying the full container workflow in the devcontainer —
+  Docker-in-Docker startup, `post-create`/`post-start` lifecycle scripts, and
+  kind operations; that full runtime verification remains pending and a
+  successful image build alone does not establish compatibility.
+- Vendored frontend assets are documented in
+  `internal/app/static/vendor/README.txt`, including xterm.js and
+  xterm-addon-fit versions, source URLs, license, transformations, and
+  upstream checksums (with local verification notes for the jsDelivr-generated
+  CSS). Update that README and verify local checksums with `sha256sum` when
+  re-vendoring. Renovate trust-policy rationale and review triggers for the
+  `npm:renovate` tool are described under
+  [Mise npm trust-policy exclusion](#mise-npm-trust-policy-exclusion).
 - The docker-in-docker feature is pinned to a concrete version so updates
   arrive deliberately.

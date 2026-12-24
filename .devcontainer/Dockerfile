@@ -5,6 +5,9 @@ ARG BREW_PREFIX=/home/linuxbrew/.linuxbrew
 
 USER root
 
+# Intentional mutable inputs: Debian apt packages are pinned only by the
+# digest-pinned base image's package repositories, and the Homebrew HEAD
+# installer, formulas, and bottles remain upstream inputs below.
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends build-essential curl file git procps \
 	&& rm -rf /var/lib/apt/lists/*

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/PeterKopa/ck-train/internal/challenges"
+	"github.com/PeterKopa/ck-train/internal/kube"
 	"github.com/PeterKopa/ck-train/internal/progress"
 	"golang.org/x/net/html"
 )
@@ -25,7 +26,10 @@ func TestResetChallengeUsesResetApplyWhenPresent(t *testing.T) {
 	writeServerFixtureFile(t, filepath.Join(baseDir, "reset-apply.yaml"))
 
 	runner := &fakeRunner{}
-	server := &Server{runner: runner}
+	server := &Server{
+		loadTarget:    func(context.Context) (*kube.Target, error) { return newFakeTarget("first"), nil },
+		runnerFactory: func(string) manifestRunner { return runner },
+	}
 	challenge := challenges.Challenge{
 		BaseDir: baseDir,
 		Spec: challenges.Spec{
@@ -58,7 +62,10 @@ func TestResetChallengeFallsBackToSetupApply(t *testing.T) {
 	writeServerFixtureFile(t, filepath.Join(baseDir, "reset-delete.yaml"))
 
 	runner := &fakeRunner{}
-	server := &Server{runner: runner}
+	server := &Server{
+		loadTarget:    func(context.Context) (*kube.Target, error) { return newFakeTarget("first"), nil },
+		runnerFactory: func(string) manifestRunner { return runner },
+	}
 	challenge := challenges.Challenge{
 		BaseDir: baseDir,
 		Spec: challenges.Spec{
@@ -90,7 +97,7 @@ func TestHandleStartAndResetUseExpectedProgressMethods(t *testing.T) {
 	writeServerFixtureFile(t, filepath.Join(challengeDir, "reset-apply.yaml"))
 	writeServerFixtureFile(t, filepath.Join(challengeDir, "solution.yaml"))
 
-	challengeYAML := `apiVersion: ck-train/v1alpha1
+	challengeYAML := `apiVersion: cktrain.dev/v1alpha1
 kind: Challenge
 metadata:
   id: basic-workload
@@ -133,7 +140,12 @@ spec:
 
 	progressRecorder := &fakeProgressStore{}
 	runner := &fakeRunner{}
-	server := &Server{challenges: registry, progress: progressRecorder, runner: runner}
+	server := &Server{
+		challenges:    registry,
+		progress:      progressRecorder,
+		loadTarget:    func(context.Context) (*kube.Target, error) { return newFakeTarget("first"), nil },
+		runnerFactory: func(string) manifestRunner { return runner },
+	}
 
 	startReq := httptest.NewRequest(http.MethodPost, "/api/challenges/basic-workload/start", nil)
 	startReq.SetPathValue("id", "basic-workload")
@@ -173,7 +185,7 @@ func TestChallengeTemplateRendersHintActionsFromSpec(t *testing.T) {
 
 	server := &Server{templates: templates}
 	recorder := httptest.NewRecorder()
-	server.render(recorder, "challenge", challengePageData{
+	server.render(recorder, httptest.NewRequest(http.MethodGet, "/challenges/hint-test", nil), "challenge", challengePageData{
 		Challenge: challenges.Challenge{
 			Metadata: challenges.Metadata{ID: "hint-test", Title: "Hint Test"},
 			Spec: challenges.Spec{
@@ -389,43 +401,89 @@ func normalizedText(node *html.Node) string {
 }
 
 type fakeRunner struct {
-	applies [][]string
-	deletes [][]string
+	applies        [][]string
+	deletes        [][]string
+	kubeconfigPath string
+	applyErr       error
+	deleteErr      error
+}
+
+type fakeVerifier struct {
+	targets []string
+	checks  [][]challenges.Check
+	results []kube.Result
+	err     error
 }
 
 type fakeProgressStore struct {
-	startCalls       []string
-	recordResetCalls []string
+	startCalls            []string
+	recordResetCalls      []string
+	recordVerificationIDs []string
+	recordHintCalls       []int
+	recordSolutionCalls   []string
+	startErr              error
+	recordResetErr        error
+	recordVerificationErr error
+}
+
+func newFakeTarget(label string) *kube.Target {
+	return &kube.Target{
+		KindClusterName: "test",
+		Server:          "https://127.0.0.1:6443",
+		KubeconfigPath:  "/approved/" + label + "/kubeconfig",
+	}
 }
 
 func (f *fakeProgressStore) Get(_ string) progress.Entry { return progress.Entry{} }
 
 func (f *fakeProgressStore) Start(id string) error {
 	f.startCalls = append(f.startCalls, id)
-	return nil
+	return f.startErr
 }
 
 func (f *fakeProgressStore) RecordReset(id string) error {
 	f.recordResetCalls = append(f.recordResetCalls, id)
+	return f.recordResetErr
+}
+
+func (f *fakeProgressStore) RecordHint(_ string, level int) error {
+	f.recordHintCalls = append(f.recordHintCalls, level)
 	return nil
 }
 
-func (f *fakeProgressStore) RecordHint(_ string, _ int) error { return nil }
-
-func (f *fakeProgressStore) RecordSolution(_ string) error { return nil }
-
-func (f *fakeProgressStore) RecordVerification(_ string, _ []progress.CheckResult, _ bool) error {
+func (f *fakeProgressStore) RecordSolution(id string) error {
+	f.recordSolutionCalls = append(f.recordSolutionCalls, id)
 	return nil
+}
+
+func (f *fakeProgressStore) RecordVerification(id string, _ []progress.CheckResult, _ bool) error {
+	f.recordVerificationIDs = append(f.recordVerificationIDs, id)
+	return f.recordVerificationErr
 }
 
 func (f *fakeRunner) Apply(_ context.Context, files []string) error {
 	f.applies = append(f.applies, append([]string(nil), files...))
-	return nil
+	return f.applyErr
 }
 
 func (f *fakeRunner) Delete(_ context.Context, files []string) error {
 	f.deletes = append(f.deletes, append([]string(nil), files...))
-	return nil
+	return f.deleteErr
+}
+
+func (f *fakeVerifier) Verify(_ context.Context, checks []challenges.Check) ([]kube.Result, error) {
+	f.checks = append(f.checks, append([]challenges.Check(nil), checks...))
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.results != nil {
+		return append([]kube.Result(nil), f.results...), nil
+	}
+	results := make([]kube.Result, 0, len(checks))
+	for _, check := range checks {
+		results = append(results, kube.Result{ID: check.ID, Type: check.Type, Message: check.Message, Passed: true})
+	}
+	return results, nil
 }
 
 func writeServerFixtureFile(t *testing.T, path string) {
@@ -444,7 +502,7 @@ func buildMinimalChallengeRegistry(t *testing.T, id string) *challenges.Registry
 	dir := filepath.Join(root, id)
 	writeServerFixtureFile(t, filepath.Join(dir, "setup.yaml"))
 	writeServerFixtureFile(t, filepath.Join(dir, "solution.yaml"))
-	challengeYAML := "apiVersion: ck-train/v1alpha1\nkind: Challenge\nmetadata:\n  id: " + id + "\n  title: Test\n  difficulty: beginner\n  tags: []\nspec:\n  cluster: kind\n  summary: test\n  instructions:\n    - step\n  setup:\n    apply:\n      - setup.yaml\n  hints: []\n  solution:\n    file: solution.yaml\n  checks:\n    - id: c1\n      type: resource_exists\n      message: must exist\n      resource:\n        apiVersion: v1\n        kind: Namespace\n        name: test\n"
+	challengeYAML := "apiVersion: cktrain.dev/v1alpha1\nkind: Challenge\nmetadata:\n  id: " + id + "\n  title: Test\n  difficulty: beginner\n  tags: []\nspec:\n  cluster: kind\n  summary: test\n  instructions:\n    - step\n  setup:\n    apply:\n      - setup.yaml\n  hints: []\n  solution:\n    file: solution.yaml\n  checks:\n    - id: c1\n      type: resource_exists\n      message: must exist\n      resource:\n        apiVersion: v1\n        kind: Namespace\n        name: test\n"
 	if err := os.WriteFile(filepath.Join(dir, "challenge.yaml"), []byte(challengeYAML), 0o600); err != nil {
 		t.Fatalf("write challenge fixture: %v", err)
 	}
@@ -498,8 +556,11 @@ func TestHandleTerminalWSReturns503WhenSessionLimitReached(t *testing.T) {
 	}
 	server := &Server{challenges: registry, terminalSem: sem}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/challenges/basic-workload/terminal", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/api/challenges/basic-workload/terminal", nil)
 	req.SetPathValue("id", "basic-workload")
+	for key, values := range websocketUpgradeHeaders("http://127.0.0.1:8080") {
+		req.Header[key] = values
+	}
 	recorder := httptest.NewRecorder()
 	server.handleTerminalWS(recorder, req)
 

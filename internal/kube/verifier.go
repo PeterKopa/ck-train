@@ -16,8 +16,8 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/restmapper"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 type Result struct {
@@ -33,26 +33,31 @@ type Verifier struct {
 	mapper  meta.RESTMapper
 }
 
-func NewVerifier() (*Verifier, error) {
-	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
-	clientConfig := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, &clientcmd.ConfigOverrides{})
-	config, err := clientConfig.ClientConfig()
-	if err != nil {
-		return nil, fmt.Errorf("load kubeconfig: %w", err)
+func NewVerifier(config *rest.Config) (*Verifier, error) {
+	if config == nil {
+		return nil, fmt.Errorf("rest config is required")
 	}
 
-	dynamicClient, err := dynamic.NewForConfig(config)
+	dynamicClient, err := dynamic.NewForConfig(rest.CopyConfig(config))
 	if err != nil {
 		return nil, fmt.Errorf("create dynamic client: %w", err)
 	}
 
-	discoveryClient, err := discovery.NewDiscoveryClientForConfig(config)
+	discoveryClient, err := discovery.NewDiscoveryClientForConfig(rest.CopyConfig(config))
 	if err != nil {
 		return nil, fmt.Errorf("create discovery client: %w", err)
 	}
 
 	mapper := restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(discoveryClient))
 	return &Verifier{dynamic: dynamicClient, mapper: mapper}, nil
+}
+
+func NewVerifierForTarget(target *Target) (*Verifier, error) {
+	config, err := target.RESTConfig()
+	if err != nil {
+		return nil, err
+	}
+	return NewVerifier(config)
 }
 
 func (v *Verifier) Verify(ctx context.Context, checks []challenges.Check) ([]Result, error) {

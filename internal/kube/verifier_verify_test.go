@@ -12,8 +12,23 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/rest"
 	ktesting "k8s.io/client-go/testing"
 )
+
+func TestNewVerifierRequiresRestConfig(t *testing.T) {
+	t.Parallel()
+
+	if v, err := NewVerifier(nil); err == nil || v != nil {
+		t.Fatalf("expected NewVerifier(nil) to fail, got %v, %v", v, err)
+	}
+	if _, err := NewVerifierForTarget(nil); err == nil {
+		t.Fatal("expected NewVerifierForTarget(nil) to fail")
+	}
+	if _, err := NewVerifier(&rest.Config{Host: "https://127.0.0.1:6443"}); err != nil {
+		t.Fatalf("expected NewVerifier to accept a rest config, got %v", err)
+	}
+}
 
 func newFakeVerifier(objects ...runtime.Object) (*Verifier, *fake.FakeDynamicClient) {
 	core := schema.GroupVersion{Version: "v1"}
