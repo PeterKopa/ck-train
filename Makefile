@@ -83,8 +83,8 @@ check:
 	golangci-lint run ./...
 	@echo "[check] go test"
 	go test ./...
-	@echo "[check] jactionlint"
-	jactionlint
+	@echo "[check] arbitre"
+	arbitre
 	@echo "[check] govulncheck"
 	govulncheck ./...
 	@echo "[check] OK"
