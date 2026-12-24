@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -93,7 +95,7 @@ func TestServerAcquiresOneValidatedTargetPerOperation(t *testing.T) {
 		challenges: registry,
 		progress:   progressStore,
 		loadTarget: func(context.Context) (*kube.Target, error) {
-			return newFakeTarget("op-" + string(rune('a'+loads.Add(1)-1))), nil
+			return newFakeTarget(fmt.Sprintf("op-%d", loads.Add(1))), nil
 		},
 		runnerFactory: func(path string) manifestRunner {
 			runnerPaths = append(runnerPaths, path)
@@ -121,7 +123,7 @@ func TestServerAcquiresOneValidatedTargetPerOperation(t *testing.T) {
 	if len(runnerPaths) != 2 || len(verifierPaths) != 1 {
 		t.Fatalf("unexpected factory calls: runner=%v verifier=%v", runnerPaths, verifierPaths)
 	}
-	if runnerPaths[0] != "/approved/op-a/kubeconfig" || runnerPaths[1] != "/approved/op-b/kubeconfig" || verifierPaths[0] != "/approved/op-c/kubeconfig" {
+	if runnerPaths[0] != "/approved/op-1/kubeconfig" || runnerPaths[1] != "/approved/op-2/kubeconfig" || verifierPaths[0] != "/approved/op-3/kubeconfig" {
 		t.Fatalf("expected one distinct validated target per operation, got runner=%v verifier=%v", runnerPaths, verifierPaths)
 	}
 	if len(progressStore.startCalls) != 1 || len(progressStore.recordResetCalls) != 1 || len(progressStore.recordVerificationIDs) != 1 {
@@ -194,7 +196,7 @@ func TestServerResetUsesSameTargetForDeleteAndApply(t *testing.T) {
 		progress:   &fakeProgressStore{},
 		loadTarget: func(context.Context) (*kube.Target, error) {
 			n := loads.Add(1)
-			return newFakeTarget("reset-" + string(rune('a'+min(n, 26)-1))), nil
+			return newFakeTarget(fmt.Sprintf("reset-%d", n)), nil
 		},
 		runnerFactory: func(path string) manifestRunner {
 			factoryPaths = append(factoryPaths, path)
@@ -212,7 +214,7 @@ func TestServerResetUsesSameTargetForDeleteAndApply(t *testing.T) {
 	if loads.Load() != 99 {
 		t.Fatalf("expected only the initial target load, got %d", loads.Load())
 	}
-	if len(factoryPaths) != 1 || factoryPaths[0] != "/approved/reset-a/kubeconfig" {
+	if len(factoryPaths) != 1 || factoryPaths[0] != "/approved/reset-1/kubeconfig" {
 		t.Fatalf("expected one runner bound to the initial target, got %v", factoryPaths)
 	}
 	if len(runner.deletes) != 1 || len(runner.applies) != 1 {
@@ -231,7 +233,7 @@ func TestServerVerifierIsNotCachedAcrossRequests(t *testing.T) {
 		challenges: registry,
 		progress:   progressStore,
 		loadTarget: func(context.Context) (*kube.Target, error) {
-			return newFakeTarget("verify-" + string(rune('a'+loads.Add(1)-1))), nil
+			return newFakeTarget(fmt.Sprintf("verify-%d", loads.Add(1))), nil
 		},
 		verifierFactory: func(target *kube.Target) (challengeVerifier, error) {
 			verifiedPaths = append(verifiedPaths, target.KubeconfigPath)
@@ -285,21 +287,9 @@ func TestServerProgressPreservedWhenOperationsFail(t *testing.T) {
 		}
 	}
 
-	if !reflectEqualStrings(progressStore.startCalls, []string{"basic-workload"}) || len(progressStore.recordVerificationIDs) != 0 {
+	if !slices.Equal(progressStore.startCalls, []string{"basic-workload"}) || len(progressStore.recordVerificationIDs) != 0 {
 		t.Fatalf("previous progress was altered: %+v", progressStore)
 	}
-}
-
-func reflectEqualStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func TestServerRealLoadTargetCleansSnapshotsAndRevalidates(t *testing.T) {

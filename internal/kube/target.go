@@ -83,6 +83,7 @@ func LoadTarget(ctx context.Context, options TargetOptions) (*Target, error) {
 		return nil, errors.New("kubeconfig snapshot directory could not be created")
 	}
 	cleanupDir := func() {
+		//nolint:gosec // owner-only directory permission; execute bit is required for traversal.
 		_ = os.Chmod(dir, 0o700)
 		_ = os.RemoveAll(dir)
 	}
@@ -96,12 +97,14 @@ func LoadTarget(ctx context.Context, options TargetOptions) (*Target, error) {
 		cleanupDir()
 		return nil, errors.New("kubeconfig snapshot could not be protected")
 	}
+	//nolint:gosec // read/execute-only directory protects the 0400 snapshot and still allows traversal.
 	if err := os.Chmod(dir, 0o500); err != nil {
 		cleanupDir()
 		return nil, errors.New("kubeconfig snapshot directory could not be protected")
 	}
 
 	cleanupOnError := func() {
+		//nolint:gosec // owner-only directory permission; execute bit is required for traversal.
 		_ = os.Chmod(dir, 0o700)
 		_ = os.RemoveAll(dir)
 	}
@@ -268,6 +271,7 @@ func (t *Target) Close() error {
 	}
 	dir := t.dir
 	t.dir = ""
+	//nolint:gosec // owner-only directory permission; execute bit is required for removal.
 	_ = os.Chmod(dir, 0o700)
 	if err := os.RemoveAll(dir); err != nil {
 		return errors.New("kubeconfig snapshot cleanup failed")

@@ -140,7 +140,7 @@ func TestRunnerFailureDoesNotLeakStderr(t *testing.T) {
 	dir := t.TempDir()
 	script := "#!/bin/bash\necho 'SECRET_STDERR_MARKER_TOKEN=topsecret' >&2\nexit 1\n"
 	bin := filepath.Join(dir, "kubectl-stderr")
-	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { //nolint:gosec // test stub must be executable.
 		t.Fatalf("write fake kubectl: %v", err)
 	}
 
@@ -159,7 +159,7 @@ func fakeKubectlPath(t *testing.T) string {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "kubectl")
 	script := "#!/bin/bash\nprintf '%s\\n' \"$@\" > \"$FAKE_KUBECTL_ARGS\"\nprintf '%s\\n' \"KUBECONFIG=${KUBECONFIG-UNSET}\" \"KUBERNETES_MASTER=${KUBERNETES_MASTER-UNSET}\" \"KUBERC=${KUBERC-UNSET}\" \"KUBECTL_KUBERC=${KUBECTL_KUBERC-UNSET}\" > \"$FAKE_KUBECTL_ENV\"\n"
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil { //nolint:gosec // test stub must be executable.
 		t.Fatalf("write fake kubectl: %v", err)
 	}
 	return path
@@ -180,7 +180,7 @@ func setupFakeKubectlRecorder(t *testing.T) (string, string) {
 
 func readRecordedLines(t *testing.T, path string) []string {
 	t.Helper()
-	content, err := os.ReadFile(path)
+	content, err := os.ReadFile(path) //nolint:gosec // path is a test-controlled temp recording.
 	if err != nil {
 		t.Fatalf("read kubectl recording %s: %v", path, err)
 	}

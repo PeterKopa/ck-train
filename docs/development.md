@@ -192,9 +192,20 @@ The tests in `internal/app/terminal_test.go` and
 `internal/app/terminal_security_test.go` cover the WebSocket terminal sandbox
 (origin validation, path escaping, and related security invariants) and do not
 require a running cluster. The sandbox integration tests skip automatically
-when required local binaries (`kubectl`, `tee`, `ls`, `whoami`, or a supported
-editor) are missing; when those prerequisites are available they run
-automatically as part of `go test ./...`.
+when their skip prerequisites (`kubectl`, `tee`, `ls`, and a supported editor)
+are missing; when those prerequisites are available they run automatically as
+part of `go test ./...`. `whoami` is additionally required for terminal tool
+setup, so for `TestTerminalSandbox_RejectsCommonEscapeVectors` a missing
+`whoami` makes setup fail rather than the test skipping.
+
+The CI `test` job runs `go test ./...` and installs `kubectl`, while it does not
+install a supported editor or explicitly require the terminal sandbox tests to
+run. Because those tests auto-skip when required local binaries are missing, a CI
+run can complete without executing them. Validate terminal changes in an
+environment with the prerequisites present (for example the devcontainer, which
+pins the tools in `mise.toml`) using `go test -v -count=1 ./...` or focused
+`go test -v -count=1 -run '^TestTerminal(Sandbox|Security)' ./internal/app`;
+verbose output exposes `SKIP` lines and `-count=1` avoids cached results.
 
 ### Live challenge test
 

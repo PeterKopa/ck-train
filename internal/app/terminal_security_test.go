@@ -235,7 +235,7 @@ func runTerminalSandboxPayload(payload string, rcFile string, sandboxDir string,
 		}
 		env = append(env, entry)
 	}
-	cmd.Env = append(env,
+	env = append(env,
 		"BASH_ENV="+rcFile,
 		"PATH="+toolPath,
 		"PS1=ck-train> ",
@@ -245,6 +245,7 @@ func runTerminalSandboxPayload(payload string, rcFile string, sandboxDir string,
 		"CK_TRAIN_CHALLENGE_ID=security-test",
 		"KUBECONFIG="+approvedKubeconfig,
 	)
+	cmd.Env = env
 
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -266,7 +267,7 @@ func writeRecordingFakeKubectl(t *testing.T) (string, string) {
 		"printf 'KUBERC=%s\\n' \"${KUBERC-UNSET}\" >> \"$WRAPPER_RECORD\"\n" +
 		"printf 'KUBECTL_KUBERC=%s\\n' \"${KUBECTL_KUBERC-UNSET}\" >> \"$WRAPPER_RECORD\"\n" +
 		"exit 0\n"
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil { //nolint:gosec // test stub must be executable.
 		t.Fatalf("write fake kubectl: %v", err)
 	}
 	return path, record
@@ -387,7 +388,7 @@ func TestTerminalSecurityKubectlWrapperAllowsOrdinaryCommandsAndCompletions(t *t
 			if err != nil {
 				t.Fatalf("expected command to be allowed, got %v, output=%q", err, out)
 			}
-			content, readErr := os.ReadFile(record)
+			content, readErr := os.ReadFile(record) //nolint:gosec // record is a test-controlled temp path.
 			if readErr != nil {
 				t.Fatalf("fake kubectl was not invoked: %v", readErr)
 			}
@@ -507,7 +508,7 @@ func TestTerminalSecurityKubectlWrapperParserNormalizationAndAmbiguity(t *testin
 			if err != nil {
 				t.Fatalf("expected allowed command %v, got %v out=%q", tc.args, err, out)
 			}
-			content, readErr := os.ReadFile(record)
+			content, readErr := os.ReadFile(record) //nolint:gosec // record is a test-controlled temp path.
 			if readErr != nil {
 				t.Fatalf("fake kubectl was not invoked: %v", readErr)
 			}
@@ -533,7 +534,7 @@ func TestTerminalSecurityBuildTerminalRCUsesApprovedKubeconfigAndSanitizedEnv(t 
 	if _, err := os.Stat(rcPath); err != nil {
 		t.Fatalf("expected rc file: %v", err)
 	}
-	content, err := os.ReadFile(filepath.Join(toolDir, "kubectl-completion.bash"))
+	content, err := os.ReadFile(filepath.Join(toolDir, "kubectl-completion.bash")) //nolint:gosec // path is a test-controlled temp dir.
 	if err != nil || !strings.Contains(string(content), "# fake kubectl completion") {
 		t.Fatalf("expected completion script content, got %q, %v", string(content), err)
 	}
@@ -570,7 +571,7 @@ func TestTerminalSecurityKubectlErrorsAreSanitized(t *testing.T) {
 
 	failing := filepath.Join(tmp, "kubectl")
 	script := "#!/bin/bash\necho 'SECRET_KUBECTL_STDERR_MARKER' >&2\nexit 1\n"
-	if err := os.WriteFile(failing, []byte(script), 0o700); err != nil {
+	if err := os.WriteFile(failing, []byte(script), 0o700); err != nil { //nolint:gosec // test stub must be executable.
 		t.Fatalf("write failing kubectl: %v", err)
 	}
 	_, err := buildTerminalRC(t.Context(), t.TempDir(), "/approved/config")

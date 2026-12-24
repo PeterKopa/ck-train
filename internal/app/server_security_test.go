@@ -233,7 +233,7 @@ func TestClusterCommandErrorLogsSafeDiagnosticMetadataOnly(t *testing.T) {
 	logs := captureSlogLogs(t)
 	binDir := t.TempDir()
 	stub := "#!/bin/bash\necho 'SECRET_KIND_STDERR_MARKER=topsecret' >&2\nexit 7\n"
-	if err := os.WriteFile(filepath.Join(binDir, "kind"), []byte(stub), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(binDir, "kind"), []byte(stub), 0o700); err != nil { //nolint:gosec // test stub must be executable.
 		t.Fatalf("write kind stub: %v", err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))

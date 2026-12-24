@@ -98,7 +98,10 @@ func startMessageDrain(conn *websocket.Conn) <-chan error {
 func waitForDrainError(t *testing.T, errCh <-chan error, description string) {
 	t.Helper()
 	select {
-	case <-errCh:
+	case err := <-errCh:
+		if err == nil {
+			t.Fatalf("expected a drain error for %s", description)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatalf("timed out waiting for %s", description)
 	}
@@ -223,7 +226,7 @@ func TestTerminalLifecycleSetupFailureBeforePTY(t *testing.T) {
 	fixture := newTerminalLifecycleFixture(t)
 
 	failing := "#!/bin/bash\necho 'SECRET_COMPLETION_STDERR_MARKER' >&2\nexit 1\n"
-	if err := os.WriteFile(fixture.tools.binDir+"/kubectl", []byte(failing), 0o700); err != nil {
+	if err := os.WriteFile(fixture.tools.binDir+"/kubectl", []byte(failing), 0o700); err != nil { //nolint:gosec // test stub must be executable.
 		t.Fatalf("write failing kubectl: %v", err)
 	}
 
@@ -474,7 +477,7 @@ func TestTerminalLifecycleInputQueueOverflowTerminatesSession(t *testing.T) {
 		"if [[ \"${1:-}\" == \"completion\" ]]; then printf '# fake kubectl completion\\n'; exit 0; fi\n" +
 		"printf 'blocked\\n' >> " + shellQuote(fixture.tools.kubectlRecord) + "\n" +
 		"exec " + shellQuote(sleepBin) + " 0.05\n"
-	if err := os.WriteFile(filepath.Join(fixture.tools.binDir, "kubectl"), []byte(blockingKubectl), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.tools.binDir, "kubectl"), []byte(blockingKubectl), 0o700); err != nil { //nolint:gosec // test stub must be executable.
 		t.Fatalf("write blocking kubectl: %v", err)
 	}
 

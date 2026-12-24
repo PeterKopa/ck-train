@@ -99,7 +99,7 @@ func TestCheckHealthUsesExplicitKubeconfigPath(t *testing.T) {
 	recordFile := filepath.Join(binDir, "kubectl-args")
 	script := "#!/bin/bash\nprintf '%s\\n' \"$@\" > \"$CHECK_HEALTH_RECORD\"\n" +
 		"printf '%s\\n' \"KUBECONFIG=${KUBECONFIG-UNSET}\" \"KUBERC=${KUBERC-UNSET}\" \"KUBECTL_KUBERC=${KUBECTL_KUBERC-UNSET}\" >> \"$CHECK_HEALTH_RECORD\"\n"
-	if err := os.WriteFile(filepath.Join(binDir, "kubectl"), []byte(script), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(binDir, "kubectl"), []byte(script), 0o700); err != nil { //nolint:gosec // test stub must be executable.
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir)
@@ -119,7 +119,7 @@ func TestCheckHealthUsesExplicitKubeconfigPath(t *testing.T) {
 		t.Fatalf("checkHealth failed: %v", err)
 	}
 
-	content, err := os.ReadFile(recordFile)
+	content, err := os.ReadFile(recordFile) //nolint:gosec // path is a test-controlled temp stub record.
 	if err != nil {
 		t.Fatal(err)
 	}

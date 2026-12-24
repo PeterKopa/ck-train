@@ -73,7 +73,7 @@ exit 0
 			"exit 2\n",
 	}
 	for name, script := range scripts {
-		if err := os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o700); err != nil {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o700); err != nil { //nolint:gosec // test stub must be executable.
 			t.Fatalf("write fake %s: %v", name, err)
 		}
 	}
@@ -197,21 +197,6 @@ func writeAppKubeconfig(t *testing.T, path string, clusterName string, serverURL
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("write kubeconfig: %v", err)
 	}
-}
-
-func newReadyTarget(t *testing.T, clusterName string) (string, string) {
-	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/readyz") {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	t.Cleanup(server.Close)
-	path := filepath.Join(t.TempDir(), "kubeconfig")
-	writeAppKubeconfig(t, path, clusterName, server.URL, false)
-	return path, server.URL
 }
 
 func newFakeTargetWithServer(serverURL string, kubeconfigPath string) *kube.Target {

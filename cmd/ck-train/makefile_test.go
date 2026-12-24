@@ -19,10 +19,10 @@ func TestMakefileValidatesKindClusterNamesBeforeInvokingKindOrTilt(t *testing.T)
 	tiltRecord := filepath.Join(binDir, "tilt-calls")
 	kindStub := "#!/bin/bash\nprintf '%s\\n' \"$@\" >> \"$KIND_STUB_RECORD\"\n"
 	tiltStub := "#!/bin/bash\nprintf '%s\\n' \"$@\" >> \"$TILT_STUB_RECORD\"\nprintf 'CKTRAIN_KIND_CLUSTER=%s\\n' \"${CKTRAIN_KIND_CLUSTER-UNSET}\" >> \"$TILT_STUB_RECORD\"\n"
-	if err := os.WriteFile(filepath.Join(binDir, "kind"), []byte(kindStub), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(binDir, "kind"), []byte(kindStub), 0o700); err != nil { //nolint:gosec // test stub must be executable.
 		t.Fatalf("write kind stub: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(binDir, "tilt"), []byte(tiltStub), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(binDir, "tilt"), []byte(tiltStub), 0o700); err != nil { //nolint:gosec // test stub must be executable.
 		t.Fatalf("write tilt stub: %v", err)
 	}
 	baseEnv := append(os.Environ(),
@@ -32,7 +32,7 @@ func TestMakefileValidatesKindClusterNamesBeforeInvokingKindOrTilt(t *testing.T)
 	)
 
 	runMake := func(cwd string, envExtra []string, args ...string) (string, error) {
-		cmd := exec.Command("make", append([]string{"-f", absMakefile}, args...)...)
+		cmd := exec.Command("make", append([]string{"-f", absMakefile}, args...)...) //nolint:gosec // make is resolved from PATH; Makefile path and args are controlled by the test.
 		cmd.Dir = cwd
 		cmd.Env = append(append([]string(nil), baseEnv...), envExtra...)
 		out, err := cmd.CombinedOutput()
@@ -46,7 +46,7 @@ func TestMakefileValidatesKindClusterNamesBeforeInvokingKindOrTilt(t *testing.T)
 		}
 	}
 	readRecord := func(path string) string {
-		content, err := os.ReadFile(path)
+		content, err := os.ReadFile(path) //nolint:gosec // path is a test-controlled temp stub record.
 		if err != nil {
 			return ""
 		}

@@ -409,7 +409,6 @@ type fakeRunner struct {
 }
 
 type fakeVerifier struct {
-	targets []string
 	checks  [][]challenges.Check
 	results []kube.Result
 	err     error

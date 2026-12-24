@@ -544,6 +544,7 @@ func buildTerminalRC(ctx context.Context, toolDir string, kubeconfigPath string)
 	if err != nil {
 		return "", fmt.Errorf("kubectl completion erzeugen: kubectl nicht gefunden")
 	}
+	//nolint:gosec // kubectl path resolved via exec.LookPath and args are controlled.
 	completionCommand := exec.CommandContext(completionCtx, kubectlBinary, "--kubeconfig", kubeconfigPath, "completion", "bash")
 	completionCommand.Env = terminalKubectlEnv(kubeconfigPath)
 	output, err := completionCommand.Output()
