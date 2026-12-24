@@ -16,10 +16,11 @@ understand the development workflow, and contribute new features or challenges.
 | `kind` | Available inside the devcontainer via `mise` |
 | `tilt` | Available inside the devcontainer via `mise` |
 | `arbitre` | Actions workflow linter; installed in the devcontainer via `mise` from `mise.toml` |
+| Renovate | Dependency updates and config validation; installed in the devcontainer via `mise` from `mise.toml` as `npm:renovate` with its mise-managed Node runtime |
 
 Tool versions for the devcontainer (`go`, `kind`, `kubectl`, `tilt`,
-`golangci-lint`, `govulncheck`, `act`, `helm`, `vim`, and `arbitre`) are
-pinned in `mise.toml`.
+`golangci-lint`, `govulncheck`, `act`, `helm`, `vim`, `arbitre`, and Renovate as
+`npm:renovate` with its mise-managed Node runtime) are pinned in `mise.toml`.
 
 You do **not** need to install Go, kubectl, kind, or tilt on your host machine —
 everything runs inside the devcontainer.
@@ -145,8 +146,10 @@ after both runs. The existing `exam-basic` exercise and saved progress stay unto
 
 ## Dependency Updates (Renovate)
 
-Renovate runs self-hosted through `renovatebot/github-action` in
-`.github/workflows/renovate.yml` and is configured in `renovate.json`.
+Renovate is pinned in `mise.toml` as `npm:renovate` with a mise-managed Node
+runtime. The workflow in `.github/workflows/renovate.yml` executes `renovate`
+via `mise` (not `renovatebot/github-action`) and is configured by
+`renovate.json`.
 
 ### Schedule and manual runs
 
@@ -166,15 +169,16 @@ revision to run, not the base branch Renovate updates; Renovate updates the
 repository's default branch. A manual run can use another branch with
 `gh workflow run renovate.yml --ref <branch>` once the workflow exists on the
 default branch (or from the Actions tab). Scheduled runs log at `info`; pass
-`-f log_level=debug` to enable debug logging. `GITHUB_TOKEN` is passed only to
-the Renovate step.
+`-f log_level=debug` to enable debug logging. The workflow creates a
+short-lived GitHub App installation token per run with
+`actions/create-github-app-token` and passes it as `RENOVATE_TOKEN` only to the
+Renovate step.
 
 ### Topic groups
 
-Renovate grouping is configured to open one pull request per topic. Groups that
-update files under `.github/workflows/` — GitHub Actions, `govulncheck` (its pin
-in `ci.yml`), and the Renovate engine — cannot be updated with the automatic
-`GITHUB_TOKEN` and need an alternative token as described under Credentials:
+Renovate grouping is configured to open one pull request per topic. All groups
+work with the GitHub App token, including those that update files under
+`.github/workflows/` (GitHub Actions and `govulncheck`):
 
 - **Go toolchain** — updates the `go` directive in `go.mod` and the `go` pin in
   `mise.toml` together.
@@ -189,8 +193,8 @@ in `ci.yml`), and the Renovate engine — cannot be updated with the automatic
 - **Individual tools** — one group each for `govulncheck`, `arbitre`,
   `golangci-lint`, `tilt`, `helm`, `act`, and `vim`. The `govulncheck` update
   moves the pins in `ci.yml` and `mise.toml` together.
-- **Renovate engine** — its own group for the `renovate-version` pin in
-  `.github/workflows/renovate.yml`.
+- **Renovate engine** — its own group for the `npm:renovate` pin in
+  `mise.toml`.
 
 ### Merge Confidence
 
@@ -198,21 +202,21 @@ in `ci.yml`), and the Renovate engine — cannot be updated with the automatic
 and `renovate.json` also lists it explicitly so the selection remains in place
 if the recommended preset changes. It shows the Renovate Merge Confidence
 **Age** and **Confidence** columns for eligible patch, minor, and major updates
-from the `go` datasource, which in this repository covers Go modules and
-`govulncheck`. Other dependencies such as Docker, GitHub Actions, mise tool
-lookups, and conda do not receive these columns. The columns are informational
-and do not affect grouping, release-age requirements, or merging.
+from supported datasources: `go` (Go modules and `govulncheck`) and `npm`
+(`npm:renovate`). Other dependencies such as Docker, GitHub Actions, other mise
+tool lookups, and conda do not receive these columns. The columns are
+informational and do not affect grouping, release-age requirements, or merging.
 
 ### Release-age policy and merging
 
 `minimumReleaseAge: "7 days"` applies to regular updates. Vulnerability alerts
 explicitly set `vulnerabilityAlerts.minimumReleaseAge: null`, so security fixes
 are proposed immediately instead of waiting 7 days; they remain separate pull
-requests outside the topic groups (not grouped, no automerge). Only three
+requests outside the topic groups (not grouped, no automerge). Only two
 configured lookups use `minimumReleaseAgeBehaviour: "timestamp-optional"`:
-Dockerfile digest updates, the docker-in-docker feature, and the Renovate engine
-may be proposed with a warning when no release timestamp is available; all other
-updates require a release timestamp.
+Dockerfile digest updates and the docker-in-docker feature may be proposed with
+a warning when no release timestamp is available; all other updates require a
+release timestamp.
 
 Updates inside the release-age window appear as pending in the Dependency
 Dashboard issue. To request a pending update, select it in the Dependency
@@ -222,22 +226,33 @@ merging stays manual.
 
 ### Credentials
 
-The workflow passes the automatic `${{ secrets.GITHUB_TOKEN }}` only to the
-Renovate step, with workflow permissions `contents: write`, `issues: write`,
-`pull-requests: write`, `statuses: write`, and `vulnerability-alerts: read`.
+Renovate authenticates with a dedicated GitHub App. Store the App Client ID as
+the repository variable `RENOVATE_APP_CLIENT_ID` and the App private key
+(`.pem`) as the repository secret `RENOVATE_APP_PRIVATE_KEY`.
 
-Enable **Allow GitHub Actions to create and approve pull requests** in the
-repository settings. Workflow runs on pull requests created with `GITHUB_TOKEN`
-must be approved manually.
+Create a GitHub App with its webhook inactive and install it only on
+`PeterKopa/ck-train`. Grant these repository permissions per the Renovate docs:
 
-The automatic token has no `workflow` scope, so Renovate cannot update files
-under `.github/workflows/`. This affects GitHub Actions updates, the govulncheck
-pin in `ci.yml`, and `renovate-version` in `renovate.yml`. To enable those
-updates, switch to a fine-grained PAT limited to `PeterKopa/ck-train` with
-Contents, Pull requests, Issues, Workflows, and Commit statuses read/write plus
-Metadata and Dependabot alerts read, store it as `RENOVATE_TOKEN`, and update the
-workflow's `token` input accordingly. Alternatives are a classic PAT with `repo`
-and `workflow` scopes, or a GitHub App token generated per run.
+- Administration: read
+- Checks: read/write
+- Commit statuses: read/write
+- Contents: read/write
+- Dependabot alerts: read
+- Issues: read/write
+- Metadata: read
+- Pull requests: read/write
+- Workflows: read/write
+- Merge queues: read/write only when the repository uses a merge queue
+
+For organization-owned repositories, also grant this organization permission:
+
+- Members: read
+
+The workflow mints a short-lived installation token per run with
+`actions/create-github-app-token`; the token expires after one hour or is revoked
+after the job and is passed as `RENOVATE_TOKEN` only to the Renovate step. No
+PAT or manual installation-token rotation is needed. Protect the App private key
+and rotate or revoke it if compromised. Workflow-file updates are supported.
 
 Vulnerability-alert pull requests additionally require GitHub's dependency graph
 and Dependabot alerts to be enabled on the repository; token permissions alone
@@ -245,12 +260,13 @@ are not sufficient.
 
 ### Configuration changes and new tools
 
-The `renovate-config` job in `.github/workflows/ci.yml` runs
-`renovate-config-validator --strict --no-global renovate.json` with the pinned
-Renovate engine version and checks that the paired pins match: `go` in `go.mod`
-with `go` in `mise.toml`, and govulncheck in `ci.yml` with `mise.toml`.
+The `renovate-config` job in `.github/workflows/ci.yml` installs the pinned
+Renovate tool via mise and runs
+`renovate-config-validator --strict --no-global renovate.json`. It also checks
+that the paired pins match: `go` in `go.mod` with `go` in `mise.toml`, and
+govulncheck in `ci.yml` with `mise.toml`.
 
-Pin new dev tools in `mise.toml` and add a matching group in `renovate.json` so
+Pin new dev tools in `mise.toml` with a matching group in `renovate.json` so
 their updates arrive as their own topic pull request.
 
 ---
@@ -347,8 +363,9 @@ To add a new check type:
   `mise.toml`, so any pin change re-runs the Go install step in `dev-base`.
 - All dev tools are pinned in `mise.toml` and installed during the image build
   via `mise`: Go, `kubectl`, `kind`, `tilt`, `golangci-lint`, `govulncheck`,
-  `act`, `helm`, `vim`, and `arbitre`. The final stage links installed commands
-  into `/usr/local/bin`, ahead of the mise shims on the image's default `PATH`.
+  `act`, `helm`, `vim`, `arbitre`, and Renovate (`npm:renovate` with its
+  mise-managed Node runtime). The final stage links installed commands into
+  `/usr/local/bin`, ahead of the mise shims on the image's default `PATH`.
   Interactive shells also initialize Homebrew, which prepends Homebrew's
   directories, while `/usr/local/bin` stays ahead of the mise shims. The links
   allow commands to run outside the workspace without a project configuration

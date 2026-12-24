@@ -109,17 +109,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Setup mise
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          install_args: "npm:renovate"
+
       - name: Validate Renovate config
-        run: |
-          version="$(sed -nE 's/^ *renovate-version: *([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' .github/workflows/renovate.yml)"
-          if [ -z "${version}" ]; then
-            echo "No renovate-version pin found in .github/workflows/renovate.yml" >&2
-            exit 1
-          fi
-          docker run --rm \
-            -v "${GITHUB_WORKSPACE}:/usr/src/app:ro" \
-            "ghcr.io/renovatebot/renovate:${version}" \
-            renovate-config-validator --strict --no-global renovate.json
+        run: renovate-config-validator --strict --no-global renovate.json
 
       - name: Check paired version pins
         run: |
