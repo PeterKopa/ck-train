@@ -1,0 +1,212 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "mergeConfidence:age-confidence-badges"],
+  "enabledManagers": [
+    "gomod",
+    "mise",
+    "github-actions",
+    "devcontainer",
+    "dockerfile",
+    "custom.regex"
+  ],
+  "minimumReleaseAge": "7 days",
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": null
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.devcontainer/post-create\\.sh$/"],
+      "matchStrings": [
+        "export KIND_NODE_IMAGE=\"kindest/node:(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)\""
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "kindest/node"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": [
+        "go install golang\\.org/x/vuln/cmd/govulncheck@(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)"
+      ],
+      "datasourceTemplate": "go",
+      "depNameTemplate": "govulncheck",
+      "packageNameTemplate": "golang.org/x/vuln"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^mise\\.toml$/"],
+      "matchStrings": [
+        "(?:^|\\n)vim = \"(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\"(?:\\n|$)"
+      ],
+      "datasourceTemplate": "conda",
+      "depNameTemplate": "vim",
+      "packageNameTemplate": "conda-forge/vim"
+    }
+  ],
+  "packageRules": [
+    {
+      "groupName": "go-toolchain",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["gomod"],
+      "matchDepNames": ["go"],
+      "matchDepTypes": ["golang"],
+      "rangeStrategy": "bump",
+      "bumpVersions": [
+        {
+          "filePatterns": ["/^mise\\.toml$/"],
+          "matchStrings": [
+            "(?:^|\\n)go = \"(?<version>[^\"]+)\"(?:\\n|$)"
+          ],
+          "bumpType": "sync"
+        }
+      ]
+    },
+    {
+      "matchManagers": ["mise"],
+      "matchDepNames": ["go"],
+      "enabled": false
+    },
+    {
+      "groupName": "govulncheck",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["govulncheck"],
+      "bumpVersions": [
+        {
+          "filePatterns": ["/^mise\\.toml$/"],
+          "matchStrings": [
+            "(?:^|\\n)\"go:golang\\.org/x/vuln/cmd/govulncheck\" = \"(?<version>[^\"]+)\"(?:\\n|$)"
+          ],
+          "bumpType": "sync"
+        }
+      ]
+    },
+    {
+      "matchManagers": ["mise"],
+      "matchDepNames": ["go:golang.org/x/vuln/cmd/govulncheck"],
+      "enabled": false
+    },
+    {
+      "groupName": "arbitre",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["mise"],
+      "matchDepNames": ["github:jdx/arbitre"]
+    },
+    {
+      "groupName": "golangci-lint",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["mise"],
+      "matchDepNames": ["golangci-lint"]
+    },
+    {
+      "groupName": "tilt",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["mise"],
+      "matchDepNames": ["tilt"]
+    },
+    {
+      "groupName": "helm",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["mise"],
+      "matchDepNames": ["helm"]
+    },
+    {
+      "groupName": "act",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["mise"],
+      "matchDepNames": ["act"]
+    },
+    {
+      "groupName": "vim",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["vim"]
+    },
+    {
+      "matchManagers": ["mise"],
+      "matchDepNames": ["vim"],
+      "enabled": false
+    },
+    {
+      "groupName": "kubernetes-tooling",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["mise", "custom.regex"],
+      "matchDepNames": ["kind", "kubectl", "kindest/node"]
+    },
+    {
+      "groupName": "go-modules",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["require", "indirect"],
+      "matchPackageNames": ["!k8s.io/**", "!sigs.k8s.io/**"],
+      "enabled": true,
+      "postUpdateOptions": ["gomodTidy"],
+      "constraintsFiltering": "strict"
+    },
+    {
+      "groupName": "kubernetes-modules",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["require", "indirect"],
+      "matchPackageNames": ["k8s.io/**", "sigs.k8s.io/**"],
+      "enabled": true,
+      "postUpdateOptions": ["gomodTidy"],
+      "constraintsFiltering": "strict"
+    },
+    {
+      "groupName": "github-actions",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["github-actions"]
+    },
+    {
+      "groupName": "renovate",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["mise"],
+      "matchDepNames": ["npm:renovate"]
+    },
+    {
+      "groupName": "devcontainer-images",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["devcontainer", "dockerfile"]
+    },
+    {
+      "matchManagers": ["dockerfile"],
+      "matchUpdateTypes": ["digest"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "matchManagers": ["devcontainer"],
+      "matchDepNames": ["ghcr.io/devcontainers/features/docker-in-docker"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    }
+  ]
+}

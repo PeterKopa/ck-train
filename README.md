@@ -38,9 +38,11 @@ Prerequisites:
 2. VS Code has the Dev Containers extension.
 3. The repository is opened inside a devcontainer.
 
-The devcontainer is based on a custom Dockerfile using the Microsoft Go devcontainer image.
+The devcontainer is built from a custom two-stage Dockerfile based on `mcr.microsoft.com/devcontainers/base:bookworm`, pinned by digest to keep the base image consistent across rebuilds while apt packages, the Homebrew installer, and the `mise` formula follow their upstream sources. The `dev-base` stage installs the apt packages, Homebrew, `mise` through Homebrew, and Go via `mise`. The final stage starts `FROM dev-base` and installs the remaining tools.
 
-`kubectl` and `kind` are installed during the image build via Homebrew, so a rebuild does not need to reinstall them in `postCreate`.
+Development tools are pinned in `mise.toml` and installed during the image build via `mise`, so a rebuild does not need to reinstall them in `postCreate`. This includes Go, `kubectl`, `kind`, `tilt`, `golangci-lint`, `govulncheck`, `act`, `helm`, `vim`, `arbitre`, and Renovate (`npm:renovate` with its mise-managed Node runtime). The final stage links installed commands into `/usr/local/bin`, ahead of the mise shims on the image's default `PATH`. Interactive shells also initialize Homebrew, which prepends Homebrew's directories, while `/usr/local/bin` stays ahead of the mise shims. The links allow commands to run outside the workspace without a project configuration and let the restricted exam terminal's `kubectl` and `vim` wrappers invoke their installed executables directly. The Go pin in `mise.toml` matches the `go` directive in `go.mod`, and no Homebrew formula supplies a competing Go. Homebrew bootstraps `mise` and remains available for installing additional CLI tools.
+
+A rebuild after changing a tool pin reuses the cached apt, Homebrew, and `mise` bootstrap layers. Both stages copy `mise.toml`, so any pin change re-runs the Go install step in `dev-base`.
 
 The devcontainer uses docker-in-docker:
 
@@ -53,14 +55,11 @@ The Docker feature configuration is intentionally slim: Moby with Buildx and Com
 
 Tools available inside the container:
 
-- Go
+- Go, `kubectl`, `kind`, `tilt`, `golangci-lint`, `govulncheck`, `act`, `helm`, `vim`, `arbitre`, and Renovate (`npm:renovate` with its mise-managed Node runtime) via `mise` (pinned in `mise.toml`)
 - Homebrew
 - isolated Docker daemon
-- `kubectl`
-- `kind`
-- `tilt`
 
-Homebrew is available directly and can be used to install additional CLI tools.
+Homebrew installs `mise` and is available directly for installing additional CLI tools.
 
 After opening in the container, create a cluster:
 
@@ -114,7 +113,7 @@ Note on isolation:
 
 If you prefer to work directly on macOS, you need:
 
-- Go 1.27.5+
+- Go (version from `go.mod`)
 - `kubectl`
 - `kind`
 - Docker Desktop

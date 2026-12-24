@@ -96,3 +96,41 @@ jobs:
 
       - name: Run govulncheck
         run: govulncheck ./...
+
+  renovate-config:
+    name: renovate-config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup mise
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          install_args: "npm:renovate"
+
+      - name: Validate Renovate config
+        run: renovate-config-validator --strict --no-global renovate.json
+
+      - name: Check paired version pins
+        run: |
+          go_mod_version="$(awk '$1 == "go" { print $2; exit }' go.mod)"
+          go_mise_version="$(sed -n 's|^go[[:space:]]*=[[:space:]]*"\([^"]*\)"$|\1|p' mise.toml)"
+          if [ -z "${go_mod_version}" ] || [ "${go_mod_version}" != "${go_mise_version}" ]; then
+            echo "Go version mismatch: go.mod has '${go_mod_version:-<missing>}', mise.toml has '${go_mise_version:-<missing>}'" >&2
+            exit 1
+          fi
+
+          govulncheck_ci_version="$(sed -n 's|^[[:space:]]*run: go install golang\.org/x/vuln/cmd/govulncheck@\(v[0-9][0-9.]*\)$|\1|p' .github/workflows/ci.yml | head -n 1)"
+          govulncheck_mise_version="$(sed -n 's|^"go:golang\.org/x/vuln/cmd/govulncheck"[[:space:]]*=[[:space:]]*"\([^"]*\)"$|\1|p' mise.toml)"
+          if [ -z "${govulncheck_ci_version}" ] || [ "${govulncheck_ci_version}" != "${govulncheck_mise_version}" ]; then
+            echo "govulncheck version mismatch: ci.yml has '${govulncheck_ci_version:-<missing>}', mise.toml has '${govulncheck_mise_version:-<missing>}'" >&2
+            exit 1
+          fi
+
+          echo "Paired pins match: Go ${go_mod_version}, govulncheck ${govulncheck_ci_version}"

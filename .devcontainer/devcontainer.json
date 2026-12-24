@@ -2,13 +2,10 @@
   "name": "ck-train",
   "build": {
     "dockerfile": "Dockerfile",
-    "context": "..",
-    "args": {
-      "VARIANT": "bookworm"
-    }
+    "context": ".."
   },
   "features": {
-    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+    "ghcr.io/devcontainers/features/docker-in-docker:4.1.4": {
       "moby": true,
       "installDockerBuildx": true,
       "installDockerComposeSwitch": true
@@ -36,7 +33,6 @@
         "ms-azuretools.vscode-docker"
       ],
       "settings": {
-        "go.useLanguageServer": true,
         "editor.formatOnSave": true
       }
     }
