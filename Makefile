@@ -7,6 +7,8 @@ KIND_CLUSTER_NAME ?= $(or $(CKTRAIN_KIND_CLUSTER),$(notdir $(CURDIR))-kind)
 help:
 	@echo "Available targets:"
 	@echo "  make run               - start ck-train locally"
+	@echo "  make test              - run Go tests without a cluster"
+	@echo "  make test-integration  - test basic-workload on the devcontainer kind cluster"
 	@echo "  make check             - run lint, tests, and vulnerability checks"
 	@echo "  make tilt-check        - verify Tilt installation/setup"
 	@echo "  make cluster-info      - show kubectl cluster-info"
@@ -19,6 +21,15 @@ help:
 .PHONY: run
 run:
 	go run ./cmd/ck-train
+
+.PHONY: test
+test:
+	go test ./...
+
+.PHONY: test-integration
+test-integration: export CKTRAIN_KIND_CLUSTER := $(KIND_CLUSTER_NAME)
+test-integration:
+	go run ./internal/integration
 
 .PHONY: cluster-info
 cluster-info:

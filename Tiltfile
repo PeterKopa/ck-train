@@ -58,6 +58,14 @@ local_resource(
 )
 
 local_resource(
+    'integration-tests',
+    cmd='make test-integration',
+    resource_deps=['cluster-health'],
+    auto_init=False,
+    trigger_mode=TRIGGER_MODE_MANUAL,
+)
+
+local_resource(
     'checks',
     cmd='make check',
     auto_init=False,
