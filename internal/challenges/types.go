@@ -80,6 +80,10 @@ func (c Challenge) ResolvePath(relativePath string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve challenge base dir: %w", err)
 	}
+	baseDir, err = filepath.EvalSymlinks(baseDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve challenge base dir: %w", err)
+	}
 
 	resolved := filepath.Join(baseDir, filepath.Clean(relativePath))
 	resolved, err = filepath.EvalSymlinks(resolved)
