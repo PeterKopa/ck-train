@@ -132,7 +132,8 @@
         { "action": "edit", "resource": "*", "effect": "deny" },
         { "action": "shell", "resource": "go test *", "effect": "ask" },
         { "action": "shell", "resource": "go vet *", "effect": "ask" },
-        { "action": "subagent", "resource": "*", "effect": "deny" }
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "subagent", "resource": "tester", "effect": "allow" }
       ]
     },
     "tester": {
