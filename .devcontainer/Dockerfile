@@ -33,7 +33,6 @@ RUN eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)" \
 	act \
 	govulncheck \
 	helm \
-	copilot-cli \
 	&& brew cleanup --prune=all
 
 RUN go install github.com/jdx/jactionlint/v2/cmd/jactionlint@v2.7.2
