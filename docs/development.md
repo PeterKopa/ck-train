@@ -227,8 +227,9 @@ merging stays manual.
 ### Credentials
 
 Renovate authenticates with a dedicated GitHub App. Store the App Client ID as
-the repository variable `RENOVATE_APP_CLIENT_ID` and the App private key
-(`.pem`) as the repository secret `RENOVATE_APP_PRIVATE_KEY`.
+the repository variable or secret `RENOVATE_ID`, and store the App private key
+(`.pem`, from the App settings Credentials → Key pairs → New key) as the
+repository secret `RENOVATE_PRIVATE_KEY`.
 
 Create a GitHub App with its webhook inactive and install it only on
 `PeterKopa/ck-train`. Grant these repository permissions per the Renovate docs:
