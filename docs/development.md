@@ -15,12 +15,14 @@ understand the development workflow, and contribute new features or challenges.
 | `kubectl` | Available inside the devcontainer via `mise` |
 | `kind` | Available inside the devcontainer via `mise` |
 | `tilt` | Available inside the devcontainer via `mise` |
+| `jq` | Available inside the devcontainer via `mise` |
 | `arbitre` | Actions workflow linter; installed in the devcontainer via `mise` from `mise.toml` |
 | Renovate | Dependency updates and config validation; installed in the devcontainer via `mise` from `mise.toml` as `npm:renovate` with its mise-managed Node runtime |
 
 Tool versions for the devcontainer (`go`, `kind`, `kubectl`, `tilt`,
-`golangci-lint`, `govulncheck`, `act`, `helm`, `vim`, `arbitre`, and Renovate as
-`npm:renovate` with its mise-managed Node runtime) are pinned in `mise.toml`.
+`golangci-lint`, `govulncheck`, `act`, `helm`, `vim`, `jq`, `arbitre`, and
+Renovate as `npm:renovate` with its mise-managed Node runtime) are pinned in
+`mise.toml`.
 The base image is digest-pinned; the Homebrew HEAD installer and Debian apt
 packages and Homebrew formulas/bottles remain intentional mutable upstream
 inputs. See [Devcontainer Notes](#devcontainer-notes).
@@ -199,15 +201,23 @@ setup, so for `TestTerminalSandbox_RejectsCommonEscapeVectors` a missing
 `whoami` makes setup fail rather than the test skipping.
 
 The CI `test` job runs `go test ./...` and additionally enforces the terminal
-security suite. Its `Install terminal test prerequisites` step installs `vim`
-and verifies `/bin/bash`, `kubectl`, `tee`, `ls`, `whoami`, and `vim` are
-available. The dedicated `Run terminal security suite` step sets
-`CKTRAIN_REQUIRE_TERMINAL_TOOLS=1` and runs
-`go test ./internal/app -run '^TestTerminal(Sandbox|Security)' -count=1 -v -json`,
+security suite. The job sets up `mise` to install the pinned `kubectl`, `vim`,
+and `jq` from `mise.toml`, matching the devcontainer versions and avoiding
+CI/devcontainer drift. Its `Verify terminal test prerequisites` step then
+verifies that `/bin/bash`, `kubectl`, `tee`, `ls`, `whoami`, `vim`, and `jq` are
+available, ensuring the terminal prerequisites and JSON gate tool exist before
+the tests run. The dedicated
+`Run terminal security suite` step sets `CKTRAIN_REQUIRE_TERMINAL_TOOLS=1` and
+runs `go test ./internal/app -run '^TestTerminal(Sandbox|Security)' -count=1 -v -json`,
 capturing the JSON event stream. CI fails when no matching test records a pass
 or when any matching test is skipped. Because these tests auto-skip locally
 when their prerequisites are missing, a plain `go test ./...` could otherwise
 pass in CI without exercising the terminal security guards.
+
+The CI `lint` job installs the mise-pinned `golangci-lint` from `mise.toml`
+(same version as the devcontainer) and runs `golangci-lint run ./...`. The CI
+`govulncheck` job likewise installs the mise-pinned `govulncheck` from
+`mise.toml` (same version as the devcontainer) and runs `govulncheck ./...`.
 
 Validate terminal changes in an environment with the prerequisites present (for
 example the devcontainer, which pins the tools in `mise.toml`) using
@@ -273,8 +283,8 @@ only to the Renovate step.
 ### Topic groups
 
 Renovate grouping is configured to open one pull request per topic. All groups
-work with the GitHub App token, including those that update files under
-`.github/workflows/` (GitHub Actions and `govulncheck`):
+work with the GitHub App token, including GitHub Actions updates that touch
+files under `.github/workflows/`:
 
 - **Go toolchain** — updates the `go` directive in `go.mod` and the `go` pin in
   `mise.toml` together.
@@ -287,8 +297,8 @@ work with the GitHub App token, including those that update files under
 - **Devcontainer/Images** — the docker-in-docker feature and the base image
   digest.
 - **Individual tools** — one group each for `govulncheck`, `arbitre`,
-  `golangci-lint`, `tilt`, `helm`, `act`, and `vim`. The `govulncheck` update
-  moves the pins in `ci.yml` and `mise.toml` together.
+  `golangci-lint`, `tilt`, `helm`, `act`, `vim`, and `jq`, each driven by its
+  `mise.toml` pin.
 - **Renovate engine** — its own group for the `npm:renovate` pin in
   `mise.toml`.
 
@@ -298,8 +308,8 @@ work with the GitHub App token, including those that update files under
 and `renovate.json` also lists it explicitly so the selection remains in place
 if the recommended preset changes. It shows the Renovate Merge Confidence
 **Age** and **Confidence** columns for eligible patch, minor, and major updates
-from supported datasources: `go` (Go modules and `govulncheck`) and `npm`
-(`npm:renovate`). Other dependencies such as Docker, GitHub Actions, other mise
+from supported datasources: `go` (Go modules and the mise-managed
+`govulncheck`) and `npm` (`npm:renovate`). Other dependencies such as Docker, GitHub Actions, other mise
 tool lookups, and conda do not receive these columns. The columns are
 informational and do not affect grouping, release-age requirements, or merging.
 
@@ -364,8 +374,8 @@ are not sufficient.
 The `renovate-config` job in `.github/workflows/ci.yml` installs the pinned
 Renovate tool via mise and runs
 `renovate-config-validator --strict --no-global renovate.json`. It also checks
-that the paired pins match: `go` in `go.mod` with `go` in `mise.toml`, and
-govulncheck in `ci.yml` with `mise.toml`.
+that the paired Go pins match: `go` in `go.mod` with `go` in `mise.toml`. Other
+dev tools are pinned only in `mise.toml`.
 
 Pin new dev tools in `mise.toml` with a matching group in `renovate.json` so
 their updates arrive as their own topic pull request.
@@ -484,7 +494,7 @@ To add a new check type:
   `mise.toml`, so any pin change re-runs the Go install step in `dev-base`.
 - All dev tools are pinned in `mise.toml` and installed during the image build
   via `mise`: Go, `kubectl`, `kind`, `tilt`, `golangci-lint`, `govulncheck`,
-  `act`, `helm`, `vim`, `arbitre`, and Renovate (`npm:renovate` with its
+  `act`, `helm`, `vim`, `jq`, `arbitre`, and Renovate (`npm:renovate` with its
   mise-managed Node runtime). The final stage links installed commands into
   `/usr/local/bin`, ahead of the mise shims on the image's default `PATH`.
   Interactive shells also initialize Homebrew, which prepends Homebrew's

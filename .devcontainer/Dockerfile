@@ -47,7 +47,7 @@ RUN cd /tmp/mise \
 	test -n "$resolved" || continue; \
 	sudo ln -sf "$resolved" "/usr/local/bin/$command_name" || exit 1; \
 	done \
-	&& for cmd in go kind kubectl tilt golangci-lint govulncheck act helm vim arbitre; do \
+	&& for cmd in go kind kubectl tilt golangci-lint govulncheck act helm vim jq arbitre; do \
 	test -x "/usr/local/bin/$cmd" || { echo "missing /usr/local/bin/$cmd" >&2; exit 1; }; \
 	done \
 	&& rm -rf /tmp/mise

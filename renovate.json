@@ -25,16 +25,6 @@
     },
     {
       "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
-      "matchStrings": [
-        "go install golang\\.org/x/vuln/cmd/govulncheck@(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)"
-      ],
-      "datasourceTemplate": "go",
-      "depNameTemplate": "govulncheck",
-      "packageNameTemplate": "golang.org/x/vuln"
-    },
-    {
-      "customType": "regex",
       "managerFilePatterns": ["/^mise\\.toml$/"],
       "matchStrings": [
         "(?:^|\\n)vim = \"(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\"(?:\\n|$)"
@@ -74,22 +64,8 @@
       "groupSingleUpdates": true,
       "separateMajorMinor": false,
       "separateMinorPatch": false,
-      "matchManagers": ["custom.regex"],
-      "matchDepNames": ["govulncheck"],
-      "bumpVersions": [
-        {
-          "filePatterns": ["/^mise\\.toml$/"],
-          "matchStrings": [
-            "(?:^|\\n)\"go:golang\\.org/x/vuln/cmd/govulncheck\" = \"(?<version>[^\"]+)\"(?:\\n|$)"
-          ],
-          "bumpType": "sync"
-        }
-      ]
-    },
-    {
       "matchManagers": ["mise"],
-      "matchDepNames": ["go:golang.org/x/vuln/cmd/govulncheck"],
-      "enabled": false
+      "matchDepNames": ["go:golang.org/x/vuln/cmd/govulncheck"]
     },
     {
       "groupName": "arbitre",
@@ -143,6 +119,14 @@
       "matchManagers": ["mise"],
       "matchDepNames": ["vim"],
       "enabled": false
+    },
+    {
+      "groupName": "jq",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["mise"],
+      "matchDepNames": ["jq"]
     },
     {
       "groupName": "kubernetes-tooling",
