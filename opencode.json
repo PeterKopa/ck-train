@@ -10,6 +10,7 @@
     { "action": "websearch", "resource": "*", "effect": "allow" },
     { "action": "question", "resource": "*", "effect": "allow" },
     { "action": "shell", "resource": "git status *", "effect": "ask" },
+    { "action": "shell", "resource": "git branch -a -v", "effect": "ask" },
     { "action": "shell", "resource": "git diff *", "effect": "ask" },
     { "action": "shell", "resource": "git log *", "effect": "ask" },
     { "action": "shell", "resource": "rtk git status *", "effect": "ask" },
@@ -72,6 +73,9 @@
     { "action": "edit", "resource": "*", "effect": "deny" },
     { "action": "subagent", "resource": "*", "effect": "deny" }
   ],
+  "experimental": {
+    "subagent_depth": 2
+  },
   "agents": {
     "orchestrator": {
       "mode": "primary",
@@ -83,6 +87,8 @@
         { "action": "subagent", "resource": "git-manager", "effect": "allow" },
         { "action": "shell", "resource": "gh issue create *", "effect": "ask" },
         { "action": "shell", "resource": "rtk gh issue create *", "effect": "ask" },
+        { "action": "shell", "resource": "gh run view *", "effect": "allow" },
+        { "action": "shell", "resource": "rtk gh run view *", "effect": "allow" },
         { "action": "shell", "resource": "gh issue edit *", "effect": "ask" },
         { "action": "shell", "resource": "rtk gh issue edit *", "effect": "ask" },
         { "action": "shell", "resource": "gh issue view *", "effect": "allow" },
@@ -129,7 +135,8 @@
         { "action": "edit", "resource": "*", "effect": "deny" },
         { "action": "shell", "resource": "go test *", "effect": "ask" },
         { "action": "shell", "resource": "go vet *", "effect": "ask" },
-        { "action": "subagent", "resource": "*", "effect": "deny" }
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "subagent", "resource": "tester", "effect": "allow" }
       ]
     },
     "tester": {
@@ -171,6 +178,8 @@
         { "action": "shell", "resource": "rtk gh pr create --base main *", "effect": "ask" },
         { "action": "shell", "resource": "gh pr edit *", "effect": "ask" },
         { "action": "shell", "resource": "rtk gh pr edit *", "effect": "ask" },
+        { "action": "shell", "resource": "git push origin *", "effect": "ask" },
+        { "action": "shell", "resource": "rtk git push origin *", "effect": "ask" },
         { "action": "shell", "resource": "git push --force*", "effect": "deny" },
         { "action": "shell", "resource": "rtk git push --force*", "effect": "deny" },
         { "action": "shell", "resource": "git push *--force*", "effect": "deny" },
