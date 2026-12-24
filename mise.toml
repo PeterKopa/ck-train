@@ -9,4 +9,4 @@ act = "0.2.99"
 helm = "4.3.3"
 vim = "9.2.1448"
 "github:jdx/arbitre" = "3.1.0"
-"npm:renovate" = { version = "45.51.0", node = "24" }
+"npm:renovate" = { version = "45.51.0", node = "24", trust_policy_excludes = ["@yarnpkg/libzip@3.2.2"] }

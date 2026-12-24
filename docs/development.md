@@ -232,22 +232,23 @@ the repository variable or secret `RENOVATE_ID`, and store the App private key
 repository secret `RENOVATE_PRIVATE_KEY`.
 
 Create a GitHub App with its webhook inactive and install it only on
-`PeterKopa/ck-train`. Grant these repository permissions per the Renovate docs:
+`PeterKopa/ck-train`. Grant these repository permissions for this setup
+(Renovate's GitHub App docs also list Administration and Checks, which this
+workflow does not request):
 
-- Administration: read
-- Checks: read/write
 - Commit statuses: read/write
 - Contents: read/write
 - Dependabot alerts: read
 - Issues: read/write
-- Metadata: read
+- Metadata: read (mandatory)
 - Pull requests: read/write
 - Workflows: read/write
-- Merge queues: read/write only when the repository uses a merge queue
 
-For organization-owned repositories, also grant this organization permission:
+Merge queues and organization Members are not required for this setup.
 
-- Members: read
+The workflow requests only the needed permissions via `permission-*` inputs:
+Contents read/write, Issues read/write, Pull requests read/write, Workflows
+read/write, Commit statuses read/write, and Dependabot alerts read.
 
 The workflow mints a short-lived installation token per run with
 `actions/create-github-app-token`; the token expires after one hour or is revoked
