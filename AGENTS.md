@@ -39,6 +39,13 @@ The Go HTTP server (`internal/app`) loads challenges from `challenges/` on start
 - Static assets and templates are embedded into the binary at build time (`//go:embed`).
 - The kind cluster name defaults to `<repo-directory>-kind` (with fallback `ck-train-kind`) and is overridden via `$CKTRAIN_KIND_CLUSTER`.
 
+## Testing Requirements
+
+- Add automated tests for new features and regression tests for bug fixes where applicable.
+- Exercise each new Kubernetes verifier check through `Verify` using the shared `client-go/dynamic/fake` helpers, static RESTMapper and reusable fixtures in `internal/kube/verifier_verify_test.go`. Cover success, mismatches, missing resources and API errors.
+- Keep `go test ./...` independent of a live cluster. Run live Kubernetes tests separately in the devcontainer.
+- Run `go test ./...` before completing a change. Report the results and relevant coverage changes.
+
 ## Language Conventions
 
 - Use the user's preferred language in chat responses.
