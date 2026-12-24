@@ -5,27 +5,39 @@ on:
     - cron: '0 12 * * 5'
       timezone: Europe/Berlin
   workflow_dispatch:
+    inputs:
+      log_level:
+        description: Renovate log level
+        type: choice
+        default: info
+        options:
+          - info
+          - debug
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
+  issues: write
+  pull-requests: write
+  statuses: write
+  vulnerability-alerts: read
 
 jobs:
   renovate:
     name: Renovate
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.repository == 'PeterKopa/ck-train' && github.ref == 'refs/heads/main'
+    if: github.repository == 'PeterKopa/ck-train' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main')
     steps:
       - name: Self-hosted Renovate
         uses: renovatebot/github-action@6207c0d561960041bfbfef7521f6603c895b286a # v48.0.4
         with:
           renovate-version: 45.51.0
-          token: ${{ secrets.RENOVATE_TOKEN }}
+          token: ${{ secrets.GITHUB_TOKEN }}
         env:
           RENOVATE_REPOSITORIES: PeterKopa/ck-train
           RENOVATE_ONBOARDING: 'false'
-          LOG_LEVEL: info
+          LOG_LEVEL: ${{ inputs.log_level || 'info' }}

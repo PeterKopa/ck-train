@@ -160,12 +160,21 @@ Renovate runs self-hosted through `renovatebot/github-action` in
 Both triggers run the same job and configuration. A manual run outside the
 weekly slot can open pull requests for eligible updates that satisfy the
 release-age policy without waiting for the weekly run. The job runs only for
-`PeterKopa/ck-train` on `refs/heads/main`, and `RENOVATE_TOKEN` is passed only
-to the Renovate step.
+`PeterKopa/ck-train`. Scheduled runs require `main` to remain the default branch
+because the job condition checks `refs/heads/main`. `--ref` selects the workflow
+revision to run, not the base branch Renovate updates; Renovate updates the
+repository's default branch. A manual run can use another branch with
+`gh workflow run renovate.yml --ref <branch>` once the workflow exists on the
+default branch (or from the Actions tab). Scheduled runs log at `info`; pass
+`-f log_level=debug` to enable debug logging. `GITHUB_TOKEN` is passed only to
+the Renovate step.
 
 ### Topic groups
 
-Renovate opens one pull request per topic:
+Renovate grouping is configured to open one pull request per topic. Groups that
+update files under `.github/workflows/` — GitHub Actions, `govulncheck` (its pin
+in `ci.yml`), and the Renovate engine — cannot be updated with the automatic
+`GITHUB_TOKEN` and need an alternative token as described under Credentials:
 
 - **Go toolchain** — updates the `go` directive in `go.mod` and the `go` pin in
   `mise.toml` together.
@@ -213,20 +222,26 @@ merging stays manual.
 
 ### Credentials
 
-Store a repository secret named `RENOVATE_TOKEN`. A fine-grained personal access
-token limited to `PeterKopa/ck-train` needs:
+The workflow passes the automatic `${{ secrets.GITHUB_TOKEN }}` only to the
+Renovate step, with workflow permissions `contents: write`, `issues: write`,
+`pull-requests: write`, `statuses: write`, and `vulnerability-alerts: read`.
 
-- Contents, Pull requests, Issues, Workflows, and Commit statuses: read/write
-- Metadata and Dependabot alerts: read
+Enable **Allow GitHub Actions to create and approve pull requests** in the
+repository settings. Workflow runs on pull requests created with `GITHUB_TOKEN`
+must be approved manually.
+
+The automatic token has no `workflow` scope, so Renovate cannot update files
+under `.github/workflows/`. This affects GitHub Actions updates, the govulncheck
+pin in `ci.yml`, and `renovate-version` in `renovate.yml`. To enable those
+updates, switch to a fine-grained PAT limited to `PeterKopa/ck-train` with
+Contents, Pull requests, Issues, Workflows, and Commit statuses read/write plus
+Metadata and Dependabot alerts read, store it as `RENOVATE_TOKEN`, and update the
+workflow's `token` input accordingly. Alternatives are a classic PAT with `repo`
+and `workflow` scopes, or a GitHub App token generated per run.
 
 Vulnerability-alert pull requests additionally require GitHub's dependency graph
 and Dependabot alerts to be enabled on the repository; token permissions alone
 are not sufficient.
-
-If fine-grained token limitations block workflow updates or CI on bot pull
-requests, use a classic PAT with `repo` and `workflow` scopes instead. A GitHub
-App installed only on this repository is an alternative once the workflow is
-extended to mint a short-lived installation token for each run.
 
 ### Configuration changes and new tools
 
