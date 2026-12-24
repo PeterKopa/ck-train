@@ -39,14 +39,13 @@ COPY --chown=${USERNAME}:${USERNAME} mise.toml /tmp/mise/
 RUN cd /tmp/mise \
 	&& mise install \
 	&& for shim in /home/${USERNAME}/.local/share/mise/shims/*; do \
-		command_name="$(basename "$shim")" || exit 1; \
-		resolved="$(mise which "$command_name")" || exit 1; \
-		test -n "$resolved" || exit 1; \
-		sudo ln -sf "$resolved" "/usr/local/bin/$command_name" || exit 1; \
+	command_name="$(basename "$shim")" || exit 1; \
+	resolved="$(mise which "$command_name" 2>/dev/null)" || continue; \
+	test -n "$resolved" || continue; \
+	sudo ln -sf "$resolved" "/usr/local/bin/$command_name" || exit 1; \
 	done \
 	&& for cmd in go kind kubectl tilt golangci-lint govulncheck act helm vim arbitre; do \
-		test -x "/usr/local/bin/$cmd" || { echo "missing /usr/local/bin/$cmd" >&2; exit 1; }; \
+	test -x "/usr/local/bin/$cmd" || { echo "missing /usr/local/bin/$cmd" >&2; exit 1; }; \
 	done \
 	&& rm -rf /tmp/mise
 
-USER root
