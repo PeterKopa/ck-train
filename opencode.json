@@ -6,6 +6,7 @@
     { "action": "read", "resource": "*", "effect": "allow" },
     { "action": "glob", "resource": "*", "effect": "allow" },
     { "action": "grep", "resource": "*", "effect": "allow" },
+    { "action": "github-com_search_*", "resource": "*", "effect": "allow" },
     { "action": "webfetch", "resource": "*", "effect": "allow" },
     { "action": "websearch", "resource": "*", "effect": "allow" },
     { "action": "question", "resource": "*", "effect": "allow" },
@@ -23,6 +24,7 @@
     { "action": "shell", "resource": "go doc *", "effect": "allow" },
     { "action": "shell", "resource": "git log *", "effect": "allow" },
     { "action": "shell", "resource": "gh issue view *", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr diff *", "effect": "allow" },
     { "action": "shell", "resource": "gh pr view *", "effect": "allow" },
     { "action": "shell", "resource": "gh issue list *", "effect": "allow" },
     { "action": "shell", "resource": "gh pr list *", "effect": "allow" },
@@ -139,7 +141,9 @@
         { "action": "shell", "resource": "go test *", "effect": "ask" },
         { "action": "shell", "resource": "go build *", "effect": "ask" },
         { "action": "shell", "resource": "go vet *", "effect": "ask" },
-        { "action": "shell", "resource": "gofmt *", "effect": "ask" },
+        { "action": "shell", "resource": "gofmt *", "effect": "allow" },
+        { "action": "shell", "resource": "go get *", "effect": "ask" },
+        { "action": "shell", "resource": "go mod tidy *", "effect": "allow" },
         { "action": "subagent", "resource": "*", "effect": "deny" }
       ]
     },
@@ -170,6 +174,8 @@
         { "action": "edit", "resource": "~/.config/gh*", "effect": "deny" },
         { "action": "shell", "resource": "go test *", "effect": "ask" },
         { "action": "shell", "resource": "go vet *", "effect": "ask" },
+        { "action": "shell", "resource": "gofmt *", "effect": "ask" },
+        { "action": "shell", "resource": "renovate-config-validator --strict --no-global renovate.json", "effect": "allow" },
         { "action": "subagent", "resource": "*", "effect": "deny" }
       ]
     },
