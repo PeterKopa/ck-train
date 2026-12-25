@@ -1,9 +1,11 @@
 package app
 
 import (
+	"context"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNewTerminalShellCommand_UsesRestrictedBash(t *testing.T) {
@@ -239,6 +241,71 @@ func TestClampPTYSize_ClampsRowsAtMax(t *testing.T) {
 	}
 	if rows != ptyMaxRows {
 		t.Fatalf("rows: expected %d, got %d", ptyMaxRows, rows)
+	}
+}
+
+func TestTerminalCommandContextReservesWaitDelayFromParentBudget(t *testing.T) {
+	t.Parallel()
+
+	parent, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	parentDeadline, _ := parent.Deadline()
+
+	child, childCancel := terminalCommandContext(parent, 2*time.Second)
+	defer childCancel()
+	childDeadline, ok := child.Deadline()
+	if !ok {
+		t.Fatal("expected child context to have a deadline")
+	}
+	want := parentDeadline.Add(-terminalCommandWaitDelay)
+	if delta := childDeadline.Sub(want); delta < -20*time.Millisecond || delta > 20*time.Millisecond {
+		t.Fatalf("parent-limited deadline = %v, want %v", childDeadline, want)
+	}
+
+	start := time.Now()
+	shorter, shorterCancel := terminalCommandContext(t.Context(), 600*time.Millisecond)
+	defer shorterCancel()
+	shorterDeadline, ok := shorter.Deadline()
+	if !ok {
+		t.Fatal("expected max-limited context to have a deadline")
+	}
+	want = start.Add(600*time.Millisecond - terminalCommandWaitDelay)
+	if delta := shorterDeadline.Sub(want); delta < -50*time.Millisecond || delta > 50*time.Millisecond {
+		t.Fatalf("max-limited deadline = %v, want %v", shorterDeadline, want)
+	}
+
+	for _, max := range []time.Duration{0, terminalCommandWaitDelay / 2} {
+		expired, expiredCancel := terminalCommandContext(t.Context(), max)
+		if expired.Err() == nil {
+			t.Errorf("expected non-positive budget for max=%s to be canceled", max)
+		}
+		expiredCancel()
+	}
+}
+
+func TestWaitForTerminalDrainExpirationBetweenPhases(t *testing.T) {
+	t.Parallel()
+
+	stopCh := make(chan struct{})
+	done := make(chan struct{})
+	deadline := time.Now().Add(40 * time.Millisecond)
+	close(done)
+
+	completed, stopped := waitForTerminalDrain(deadline, done, stopCh)
+	if !completed || stopped {
+		t.Fatalf("future deadline with closed done: got (%t,%t), want (true,false)", completed, stopped)
+	}
+
+	time.Sleep(60 * time.Millisecond)
+	completed, stopped = waitForTerminalDrain(deadline, done, stopCh)
+	if completed || stopped {
+		t.Fatalf("expired deadline with closed done: got (%t,%t), want (false,false)", completed, stopped)
+	}
+
+	close(stopCh)
+	completed, stopped = waitForTerminalDrain(time.Now().Add(time.Second), make(chan struct{}), stopCh)
+	if completed || !stopped {
+		t.Fatalf("stopped channel: got (%t,%t), want (false,true)", completed, stopped)
 	}
 }
 

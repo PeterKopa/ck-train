@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -249,18 +251,304 @@ func TestTerminalLifecycleSetupFailureBeforePTY(t *testing.T) {
 	fixture.assertNoLeftovers(t)
 }
 
-func TestTerminalLifecycleNormalShellExitWithoutPeerCloseReply(t *testing.T) {
+func TestTerminalLifecycleSetupTimeout(t *testing.T) {
+	if os.Getenv("CKTRAIN_TEST_TERMINAL_MODE") != "setup-timeout" {
+		// Run in a fresh test process with a short terminalSetupTimeout so the
+		// timeout is deterministic without mutating package vars during tests.
+		cmd := exec.Command(os.Args[0], "-test.run=^TestTerminalLifecycleSetupTimeout$", "-test.v") //nolint:gosec // test binary re-exec
+		cmd.Env = append(os.Environ(), "CKTRAIN_TEST_TERMINAL_MODE=setup-timeout")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("setup-timeout subprocess failed: %v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "SETUP_TIMEOUT_OBSERVED") {
+			t.Fatalf("missing setup timeout evidence in subprocess output:\n%s", out)
+		}
+		return
+	}
+
+	logs := captureSlogLogs(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	tools := newFakeTerminalTools(t)
+
+	var loads atomic.Int64
+	server := &Server{
+		challenges:  buildResetChallengeRegistry(t, "basic-workload"),
+		progress:    &fakeProgressStore{},
+		terminalSem: make(chan struct{}, maxConcurrentTerminals),
+		loadTarget: func(ctx context.Context) (*kube.Target, error) {
+			loads.Add(1)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	}
+	httpServer := httptest.NewServer(server.Routes())
+	t.Cleanup(httpServer.Close)
+
+	port := strings.TrimPrefix(httpServer.URL, "http://")
+	req, err := http.NewRequest(http.MethodGet, "http://"+port+"/api/challenges/basic-workload/terminal", nil)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	for key, values := range websocketUpgradeHeaders("http://" + port) {
+		req.Header[key] = values
+	}
+	start := time.Now()
+	resp, doErr := http.DefaultClient.Do(req)
+	if doErr != nil {
+		t.Fatalf("setup timeout request failed: %v", doErr)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 from bounded setup timeout, got %d", resp.StatusCode)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("setup timeout took too long: %s", elapsed)
+	}
+	bodyBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read 502 body: %v", err)
+	}
+	_ = resp.Body.Close()
+	var body apiErrorResponse
+	if err := json.Unmarshal(bodyBytes, &body); err != nil {
+		t.Fatalf("decode 502 body %q: %v", string(bodyBytes), err)
+	}
+	if body.Error != "terminal setup failed" || body.RequestID == "" || body.RequestID != resp.Header.Get(requestIDHeader) {
+		t.Fatalf("unexpected setup timeout response: %+v header=%q", body, resp.Header.Get(requestIDHeader))
+	}
+
+	if loads.Load() != 1 {
+		t.Fatalf("expected exactly one loadTarget call, got %d", loads.Load())
+	}
+	if len(server.terminalSem) != 0 {
+		t.Fatalf("session slot not released after setup timeout: %d", len(server.terminalSem))
+	}
+	if tools.kubeconfigCalls() != 0 {
+		t.Fatalf("kubectl completion must not run after target setup timeout: %s", tools.record())
+	}
+	for _, prefix := range []string{"ck-train-tools-", "ck-train-shell-", "ck-train-target-"} {
+		if leftovers := tempDirEntriesWithPrefix(tmp, prefix); len(leftovers) != 0 {
+			t.Fatalf("temporary %s dirs leaked after setup timeout: %v", prefix, leftovers)
+		}
+	}
+	if !strings.Contains(logs.String(), `"errorCategory":"timeout"`) {
+		t.Fatalf("expected safe timeout diagnostic metadata in logs:\n%s", logs.String())
+	}
+	t.Log("SETUP_TIMEOUT_OBSERVED")
+}
+
+func TestTerminalLifecycleDrainBudgetExhaustion(t *testing.T) {
+	if os.Getenv("CKTRAIN_TEST_TERMINAL_MODE") != "drain-budget" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestTerminalLifecycleDrainBudgetExhaustion$", "-test.v") //nolint:gosec // test binary re-exec
+		cmd.Env = append(os.Environ(), "CKTRAIN_TEST_TERMINAL_MODE=drain-budget")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("drain-budget subprocess failed: %v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "DRAIN_BUDGET_OBSERVED") {
+			t.Fatalf("missing drain budget evidence in subprocess output:\n%s", out)
+		}
+		return
+	}
+
+	logs := captureSlogLogs(t)
 	fixture := newTerminalLifecycleFixture(t)
+
 	conn, _ := fixture.dial(t)
 	errCh := startMessageDrain(conn)
-
-	payload, _ := json.Marshal(terminalMessage{Type: "input", Data: "exit\n"})
+	payload, _ := json.Marshal(terminalMessage{Type: "input", Data: "ls\nexit\n"})
 	if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
-		t.Fatalf("write exit input: %v", err)
+		t.Fatalf("write ls and exit: %v", err)
+	}
+
+	pollUntil(t, 3*time.Second, func() bool { return len(fixture.server.terminalSem) == 0 }, "slot release after drain timeout")
+	var closeErr *websocket.CloseError
+	select {
+	case err := <-errCh:
+		if errors.As(err, &closeErr) && closeErr.Code == websocket.CloseNormalClosure {
+			t.Fatalf("drain timeout must suppress normal close code 1000, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for server close after drain timeout")
+	}
+	if !strings.Contains(logs.String(), `"msg":"terminal drain timeout"`) {
+		t.Fatalf("expected terminal drain timeout log:\n%s", logs.String())
+	}
+	fixture.assertNoLeftovers(t)
+	t.Log("DRAIN_BUDGET_OBSERVED")
+}
+
+func TestTerminalLifecycleSetupSubprocessWaitDelay(t *testing.T) {
+	if os.Getenv("CKTRAIN_TEST_TERMINAL_MODE") != "setup-subprocess-timeout" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestTerminalLifecycleSetupSubprocessWaitDelay$", "-test.v") //nolint:gosec // test binary re-exec
+		cmd.Env = append(os.Environ(), "CKTRAIN_TEST_TERMINAL_MODE=setup-subprocess-timeout")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("setup-subprocess-timeout subprocess failed: %v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "SETUP_COMPLETION_WAITDELAY_OBSERVED") || !strings.Contains(string(out), "SETUP_EDITOR_WAITDELAY_OBSERVED") {
+			t.Fatalf("missing setup subprocess WaitDelay evidence:\n%s", out)
+		}
+		return
+	}
+
+	sleepBin, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skipf("skipping setup WaitDelay test because sleep is not installed: %v", err)
+	}
+	probe := func(name string, logMarker string, setupStub func(*fakeTerminalTools, string, string) error) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			_ = captureSlogLogs(t)
+			tmp := t.TempDir()
+			t.Setenv("TMPDIR", tmp)
+			tools := newFakeTerminalTools(t)
+			markerFile := filepath.Join(tmp, "stub-invoked")
+			marker := "SETUP_STUB_EXECUTED_" + strings.ToUpper(strings.ReplaceAll(name, " ", "_"))
+			if err := setupStub(tools, markerFile, marker); err != nil {
+				t.Fatalf("setup hanging stub: %v", err)
+			}
+
+			var loads atomic.Int64
+			server := &Server{
+				challenges:  buildResetChallengeRegistry(t, "basic-workload"),
+				progress:    &fakeProgressStore{},
+				terminalSem: make(chan struct{}, maxConcurrentTerminals),
+				loadTarget: func(context.Context) (*kube.Target, error) {
+					loads.Add(1)
+					return newFakeTarget("waitdelay"), nil
+				},
+			}
+			httpServer := httptest.NewServer(server.Routes())
+			t.Cleanup(httpServer.Close)
+
+			port := strings.TrimPrefix(httpServer.URL, "http://")
+			req, err := http.NewRequest(http.MethodGet, "http://"+port+"/api/challenges/basic-workload/terminal", nil)
+			if err != nil {
+				t.Fatalf("build request: %v", err)
+			}
+			for key, values := range websocketUpgradeHeaders("http://" + port) {
+				req.Header[key] = values
+			}
+			start := time.Now()
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("setup request failed: %v", err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			bodyBytes, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatalf("read setup response: %v", err)
+			}
+			elapsed := time.Since(start)
+			if resp.StatusCode != http.StatusInternalServerError {
+				t.Fatalf("expected 500 terminal setup failed, got %d body=%q", resp.StatusCode, string(bodyBytes))
+			}
+			if elapsed >= 1400*time.Millisecond {
+				t.Fatalf("setup subprocess WaitDelay did not bound response: %s", elapsed)
+			}
+			var body apiErrorResponse
+			if err := json.Unmarshal(bodyBytes, &body); err != nil {
+				t.Fatalf("decode 500 body %q: %v", string(bodyBytes), err)
+			}
+			if body.Error != "terminal setup failed" || body.RequestID == "" || body.RequestID != resp.Header.Get(requestIDHeader) {
+				t.Fatalf("unexpected setup response: %+v", body)
+			}
+			if loads.Load() != 1 {
+				t.Fatalf("expected one loadTarget call, got %d", loads.Load())
+			}
+			if len(server.terminalSem) != 0 {
+				t.Fatalf("slot not released after setup failure: %d", len(server.terminalSem))
+			}
+			for _, prefix := range []string{"ck-train-tools-", "ck-train-shell-", "ck-train-target-"} {
+				if leftovers := tempDirEntriesWithPrefix(tmp, prefix); len(leftovers) != 0 {
+					t.Fatalf("temporary %s dirs leaked: %v", prefix, leftovers)
+				}
+			}
+			invoked, err := os.ReadFile(markerFile) //nolint:gosec // test-controlled marker path in temp dir.
+			if err != nil || !strings.Contains(string(invoked), marker) {
+				t.Fatalf("expected hanging stub marker %q, got %q, err=%v", marker, string(invoked), err)
+			}
+			t.Log(logMarker)
+		})
+	}
+
+	hangStub := func(markerFile string, marker string) []byte {
+		return []byte("#!/bin/bash\n" +
+			"printf '%s\\n' " + shellQuote(marker) + " >> " + shellQuote(markerFile) + "\n" +
+			"( " + shellQuote(sleepBin) + " 5 ) & wait\n")
+	}
+
+	probe("hanging kubectl completion", "SETUP_COMPLETION_WAITDELAY_OBSERVED",
+		func(tools *fakeTerminalTools, markerFile string, marker string) error {
+			return os.WriteFile(filepath.Join(tools.binDir, "kubectl"), hangStub(markerFile, marker), 0o700) //nolint:gosec // test stub must be executable.
+		})
+
+	probe("hanging editor probe", "SETUP_EDITOR_WAITDELAY_OBSERVED",
+		func(tools *fakeTerminalTools, markerFile string, marker string) error {
+			// Restrict PATH to the fake tools dir without vim so vi --help is probed.
+			t.Setenv("PATH", tools.binDir)
+			if err := os.Remove(filepath.Join(tools.binDir, "vim")); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(tools.binDir, "vi"), hangStub(markerFile, marker), 0o700) //nolint:gosec // test stub must be executable.
+		})
+}
+
+func TestChallengeTemplateBrowserConnectTimeoutCoversServerSetupBudget(t *testing.T) {
+	t.Parallel()
+
+	content, err := embeddedFiles.ReadFile("templates/challenge.html")
+	if err != nil {
+		t.Fatalf("read challenge template: %v", err)
+	}
+	if !strings.Contains(string(content), "}, 12000);") {
+		t.Fatal("expected browser WebSocket connect timeout of 12000 ms")
+	}
+	if browserTimeoutMs := 12000; float64(browserTimeoutMs) <= terminalSetupTimeout.Seconds()*1000 {
+		t.Fatalf("browser connect timeout %d ms must exceed server setup timeout %s", browserTimeoutMs, terminalSetupTimeout)
+	}
+}
+
+func TestTerminalLifecycleNormalShellExitWithoutPeerCloseReply(t *testing.T) {
+	fixture := newTerminalLifecycleFixture(t)
+
+	marker := "FINAL_OUTPUT_MARKER_53"
+	fakeLS := "#!/bin/bash\necho '" + marker + "'\n"
+	if err := os.WriteFile(filepath.Join(fixture.tools.binDir, "ls"), []byte(fakeLS), 0o700); err != nil { //nolint:gosec // test stub must be executable.
+		t.Fatalf("write fake ls stub: %v", err)
+	}
+
+	conn, _ := fixture.dial(t)
+	payload, _ := json.Marshal(terminalMessage{Type: "input", Data: "ls\nexit\n"})
+	if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+		t.Fatalf("write ls and exit input: %v", err)
+	}
+
+	// Slow reader: let the shell produce final output and exit before draining.
+	time.Sleep(150 * time.Millisecond)
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var output strings.Builder
+	var readErr error
+	for {
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			readErr = err
+			break
+		}
+		output.Write(data)
+	}
+	if !strings.Contains(output.String(), marker) {
+		t.Fatalf("expected final output marker %q to be drained before close, got %q", marker, output.String())
+	}
+	var closeErr *websocket.CloseError
+	if !errors.As(readErr, &closeErr) || closeErr.Code != websocket.CloseNormalClosure {
+		t.Fatalf("expected normal close code 1000 after drained output, got %v", readErr)
 	}
 
 	fixture.waitSlotReleased(t, "slot release after shell exit")
-	waitForDrainError(t, errCh, "server-initiated close after shell exit")
 	fixture.assertNoLeftovers(t)
 }
 

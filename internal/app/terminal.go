@@ -43,13 +43,16 @@ const (
 )
 
 // Terminal session timeouts and buffering are package variables so the local
-// test suite can exercise heartbeat and teardown behavior quickly.
+// test suite can exercise heartbeat, setup, and teardown behavior quickly.
 var (
 	terminalWriteTimeout        = 5 * time.Second
 	terminalControlWriteTimeout = 2 * time.Second
 	terminalPongWait            = 60 * time.Second
 	terminalPingInterval        = 20 * time.Second
 	terminalShellWaitTimeout    = 2 * time.Second
+	terminalDrainTimeout        = 2 * time.Second
+	terminalCommandWaitDelay    = 250 * time.Millisecond
+	terminalSetupTimeout        = 10 * time.Second
 	terminalInputBuffer         = 32
 )
 
@@ -122,6 +125,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	var (
 		cleanupOnce sync.Once
+		cleanupDone = make(chan struct{})
 		target      *kube.Target
 		toolPath    string
 		sandboxDir  string
@@ -131,10 +135,22 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		shell       *exec.Cmd
 		shellDone   chan struct{}
 		stopCh      chan struct{}
+		endingCh    chan struct{}
+		endingOnce  sync.Once
 	)
+
+	markEnding := func() {
+		endingOnce.Do(func() {
+			if endingCh != nil {
+				close(endingCh)
+			}
+		})
+	}
 
 	cleanup := func(sendClose bool) {
 		cleanupOnce.Do(func() {
+			defer close(cleanupDone)
+			markEnding()
 			if stopCh != nil {
 				close(stopCh)
 			}
@@ -186,14 +202,17 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cleanup(false)
 
-	target, err := s.acquireTarget(r.Context())
+	setupCtx, cancelSetup := context.WithTimeout(r.Context(), terminalSetupTimeout)
+	defer cancelSetup()
+
+	target, err := s.acquireTarget(setupCtx)
 	if err != nil {
 		attrs := append([]any{"operation", "terminal_target", "challenge", challenge.Metadata.ID}, safeErrorAttrs(err)...)
 		writeJSONError(w, r, http.StatusBadGateway, "terminal setup failed", attrs...)
 		return
 	}
 
-	toolPath, err = buildTerminalToolPath(target.KubeconfigPath)
+	toolPath, err = buildTerminalToolPathContext(setupCtx, target.KubeconfigPath)
 	if err != nil {
 		errorAttrs := safeErrorAttrs(err)
 		logArgs := append([]any{"requestId", requestID, "challenge", challenge.Metadata.ID}, errorAttrs...)
@@ -203,7 +222,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rcFile, err = buildTerminalRC(r.Context(), toolPath, target.KubeconfigPath)
+	rcFile, err = buildTerminalRC(setupCtx, toolPath, target.KubeconfigPath)
 	if err != nil {
 		errorAttrs := safeErrorAttrs(err)
 		logArgs := append([]any{"requestId", requestID, "challenge", challenge.Metadata.ID}, errorAttrs...)
@@ -213,8 +232,26 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := setupCtx.Err(); err != nil {
+		errorAttrs := safeErrorAttrs(err)
+		logArgs := append([]any{"requestId", requestID, "challenge", challenge.Metadata.ID}, errorAttrs...)
+		slog.Error("terminal sandbox failed", logArgs...)
+		attrs := append([]any{"operation", "terminal_sandbox", "challenge", challenge.Metadata.ID}, errorAttrs...)
+		writeJSONError(w, r, http.StatusInternalServerError, "terminal setup failed", attrs...)
+		return
+	}
+
 	sandboxDir, err = os.MkdirTemp("", "ck-train-shell-")
 	if err != nil {
+		errorAttrs := safeErrorAttrs(err)
+		logArgs := append([]any{"requestId", requestID, "challenge", challenge.Metadata.ID}, errorAttrs...)
+		slog.Error("terminal sandbox failed", logArgs...)
+		attrs := append([]any{"operation", "terminal_sandbox", "challenge", challenge.Metadata.ID}, errorAttrs...)
+		writeJSONError(w, r, http.StatusInternalServerError, "terminal setup failed", attrs...)
+		return
+	}
+
+	if err := setupCtx.Err(); err != nil {
 		errorAttrs := safeErrorAttrs(err)
 		logArgs := append([]any{"requestId", requestID, "challenge", challenge.Metadata.ID}, errorAttrs...)
 		slog.Error("terminal sandbox failed", logArgs...)
@@ -248,26 +285,55 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	// Cleanup is registered before the greeting and handles all teardown paths.
 	stopCh = make(chan struct{})
+	endingCh = make(chan struct{})
 	shellDone = make(chan struct{})
 	writeCh := make(chan terminalFrame, terminalWriteQueueSize)
 	inputCh := make(chan []byte, terminalInputBuffer)
+	writerDrainCh := make(chan struct{})
+	writerDone := make(chan struct{})
+	ptyReaderDone := make(chan struct{})
+	normalExitCh := make(chan struct{})
+	normalExitOnce := sync.Once{}
+	signalNormalExit := func() {
+		normalExitOnce.Do(func() {
+			close(normalExitCh)
+		})
+	}
 
 	slog.Info("terminal session started", "requestId", requestID, "challenge", challenge.Metadata.ID, "sandbox", sandboxDir)
 
 	go func() {
+		defer close(writerDone)
+		writeFrame := func(frame terminalFrame) bool {
+			if err := conn.SetWriteDeadline(time.Now().Add(terminalWriteTimeout)); err != nil {
+				slog.Debug("terminal ws write deadline failed", "requestId", requestID, "challenge", challenge.Metadata.ID)
+				cleanup(false)
+				return false
+			}
+			if err := conn.WriteMessage(frame.messageType, frame.data); err != nil {
+				slog.Debug("terminal ws write failed", "requestId", requestID, "challenge", challenge.Metadata.ID)
+				cleanup(false)
+				return false
+			}
+			return true
+		}
 		for {
 			select {
 			case <-stopCh:
 				return
-			case frame := <-writeCh:
-				if err := conn.SetWriteDeadline(time.Now().Add(terminalWriteTimeout)); err != nil {
-					slog.Debug("terminal ws write deadline failed", "requestId", requestID, "challenge", challenge.Metadata.ID)
-					cleanup(false)
-					return
+			case <-writerDrainCh:
+				for {
+					select {
+					case frame := <-writeCh:
+						if !writeFrame(frame) {
+							return
+						}
+					default:
+						return
+					}
 				}
-				if err := conn.WriteMessage(frame.messageType, frame.data); err != nil {
-					slog.Debug("terminal ws write failed", "requestId", requestID, "challenge", challenge.Metadata.ID)
-					cleanup(false)
+			case frame := <-writeCh:
+				if !writeFrame(frame) {
 					return
 				}
 			}
@@ -279,7 +345,12 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 			slog.Debug("terminal shell wait failed", "requestId", requestID, "challenge", challenge.Metadata.ID)
 		}
 		close(shellDone)
-		cleanup(true)
+		select {
+		case <-stopCh:
+			return
+		default:
+		}
+		signalNormalExit()
 	}()
 
 	greetings := []string{
@@ -299,6 +370,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	go func() {
+		defer close(ptyReaderDone)
 		buf := make([]byte, 4096)
 		for {
 			n, readErr := ptmx.Read(buf)
@@ -317,22 +389,53 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 					return
 				default:
 				}
-				cleanup(false)
+				signalNormalExit()
 				return
 			}
 		}
 	}()
 
 	go func() {
+		ending := false
+		endingSignal := endingCh
 		for {
+			if ending {
+				select {
+				case <-stopCh:
+					return
+				case <-inputCh:
+					continue
+				}
+			}
 			select {
 			case <-stopCh:
 				return
+			case <-endingSignal:
+				ending = true
+				endingSignal = nil
 			case data := <-inputCh:
+				select {
+				case <-endingSignal:
+					ending = true
+					endingSignal = nil
+					continue
+				default:
+				}
 				if _, err := ptmx.Write(data); err != nil {
 					select {
 					case <-stopCh:
 						return
+					case <-endingSignal:
+						ending = true
+						endingSignal = nil
+						continue
+					default:
+					}
+					select {
+					case <-endingCh:
+						ending = true
+						endingSignal = nil
+						continue
 					default:
 					}
 					slog.Debug("terminal pty write failed", "requestId", requestID, "challenge", challenge.Metadata.ID)
@@ -358,6 +461,8 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 			defer ticker.Stop()
 			for {
 				select {
+				case <-endingCh:
+					return
 				case <-stopCh:
 					return
 				case <-ticker.C:
@@ -372,12 +477,62 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 
+	go func() {
+		select {
+		case <-normalExitCh:
+		case <-stopCh:
+			return
+		}
+		markEnding()
+		drainDeadline := time.Now().Add(terminalDrainTimeout)
+		logDrainTimeout := func() {
+			slog.Debug("terminal drain timeout", "requestId", requestID, "challenge", challenge.Metadata.ID)
+			cleanup(false)
+		}
+
+		completed, stopped := waitForTerminalDrain(drainDeadline, ptyReaderDone, stopCh)
+		if stopped {
+			return
+		}
+		if !completed {
+			logDrainTimeout()
+			return
+		}
+		close(writerDrainCh)
+		completed, stopped = waitForTerminalDrain(drainDeadline, writerDone, stopCh)
+		if stopped {
+			return
+		}
+		if !completed {
+			logDrainTimeout()
+			return
+		}
+		cleanup(true)
+	}()
+
 	for {
 		_, payload, readErr := conn.ReadMessage()
 		if readErr != nil {
 			slog.Debug("terminal ws closed", "requestId", requestID, "challenge", challenge.Metadata.ID)
-			cleanup(false)
-			return
+			select {
+			case <-endingCh:
+				waitBound := terminalDrainTimeout + terminalShellWaitTimeout + terminalControlWriteTimeout + time.Second
+				if waitBound <= 0 {
+					waitBound = time.Second
+				}
+				timer := time.NewTimer(waitBound)
+				select {
+				case <-cleanupDone:
+				case <-timer.C:
+					slog.Debug("terminal drain timeout", "requestId", requestID, "challenge", challenge.Metadata.ID)
+					cleanup(false)
+				}
+				timer.Stop()
+				return
+			default:
+				cleanup(false)
+				return
+			}
 		}
 
 		var msg terminalMessage
@@ -390,18 +545,29 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 			if msg.Data == "" {
 				continue
 			}
+			select {
+			case <-endingCh:
+				continue
+			case <-stopCh:
+				return
+			default:
+			}
 			slog.Debug("terminal input",
 				"requestId", requestID,
 				"challenge", challenge.Metadata.ID,
 				"bytes", len(msg.Data),
 			)
 			select {
+			case <-endingCh:
+				continue
 			case <-stopCh:
 				return
 			default:
 			}
 			select {
 			case inputCh <- []byte(msg.Data):
+			case <-endingCh:
+				continue
 			case <-stopCh:
 				return
 			default:
@@ -417,6 +583,13 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		case "resize":
 			if msg.Cols == 0 || msg.Rows == 0 {
 				continue
+			}
+			select {
+			case <-endingCh:
+				continue
+			case <-stopCh:
+				return
+			default:
 			}
 			cols, rows := clampPTYSize(msg.Cols, msg.Rows)
 			if err := pty.Setsize(ptmx, &pty.Winsize{Cols: cols, Rows: rows}); err != nil {
@@ -445,6 +618,13 @@ func clampPTYSize(cols, rows uint16) (uint16, uint16) {
 }
 
 func buildTerminalToolPath(kubeconfigPath string) (string, error) {
+	return buildTerminalToolPathContext(context.Background(), kubeconfigPath)
+}
+
+func buildTerminalToolPathContext(ctx context.Context, kubeconfigPath string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if strings.TrimSpace(kubeconfigPath) == "" {
 		return "", fmt.Errorf("Trainings-Kubeconfig fehlt")
 	}
@@ -495,7 +675,10 @@ func buildTerminalToolPath(kubeconfigPath string) (string, error) {
 		return "", err
 	}
 
-	editorBinary, editorName, err := resolveEditorBinary()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	editorBinary, editorName, err := resolveEditorBinaryContext(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -510,11 +693,21 @@ func buildTerminalToolPath(kubeconfigPath string) (string, error) {
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	cleanup = false
 	return toolDir, nil
 }
 
 func resolveEditorBinary() (string, string, error) {
+	return resolveEditorBinaryContext(context.Background())
+}
+
+func resolveEditorBinaryContext(ctx context.Context) (string, string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
 	binary, err := exec.LookPath("vim")
 	if err == nil {
 		return binary, "vim", nil
@@ -522,7 +715,10 @@ func resolveEditorBinary() (string, string, error) {
 
 	binary, viErr := exec.LookPath("vi")
 	if viErr == nil {
-		if !supportsRestrictedEditorMode(binary) {
+		if !supportsRestrictedEditorModeContext(ctx, binary) {
+			if err := ctx.Err(); err != nil {
+				return "", "", err
+			}
 			return "", "", fmt.Errorf("vi gefunden, aber ohne Restricted-Mode (-Z) Unterstuetzung")
 		}
 		return binary, "vi", nil
@@ -537,7 +733,7 @@ func buildTerminalRC(ctx context.Context, toolDir string, kubeconfigPath string)
 	}
 
 	kubectlCompletion := filepath.Join(toolDir, "kubectl-completion.bash")
-	completionCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	completionCtx, cancel := terminalCommandContext(ctx, 3*time.Second)
 	defer cancel()
 
 	kubectlBinary, err := exec.LookPath("kubectl")
@@ -547,6 +743,7 @@ func buildTerminalRC(ctx context.Context, toolDir string, kubeconfigPath string)
 	//nolint:gosec // kubectl path resolved via exec.LookPath and args are controlled.
 	completionCommand := exec.CommandContext(completionCtx, kubectlBinary, "--kubeconfig", kubeconfigPath, "completion", "bash")
 	completionCommand.Env = terminalKubectlEnv(kubeconfigPath)
+	completionCommand.WaitDelay = terminalCommandWaitDelay
 	output, err := completionCommand.Output()
 	if err != nil {
 		if errors.Is(completionCtx.Err(), context.DeadlineExceeded) {
@@ -635,11 +832,50 @@ func isLoopbackHost(host string) bool {
 	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
-func supportsRestrictedEditorMode(editorBinary string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+func terminalCommandContext(ctx context.Context, max time.Duration) (context.Context, context.CancelFunc) {
+	base := max
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining < base {
+			base = remaining
+		}
+	}
+	budget := base - terminalCommandWaitDelay
+	if budget < 0 {
+		budget = 0
+	}
+	return context.WithTimeout(ctx, budget)
+}
+
+func waitForTerminalDrain(deadline time.Time, done <-chan struct{}, stopCh <-chan struct{}) (completed bool, stopped bool) {
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return false, false
+	}
+	timer := time.NewTimer(remaining)
+	defer timer.Stop()
+	select {
+	case <-done:
+		if !time.Now().Before(deadline) {
+			return false, false
+		}
+		return true, false
+	case <-stopCh:
+		return false, true
+	case <-timer.C:
+		return false, false
+	}
+}
+
+func supportsRestrictedEditorModeContext(ctx context.Context, editorBinary string) bool {
+	if err := ctx.Err(); err != nil {
+		return false
+	}
+	probeCtx, cancel := terminalCommandContext(ctx, 2*time.Second)
 	defer cancel()
 
-	output, err := exec.CommandContext(ctx, editorBinary, "--help").CombinedOutput()
+	probeCommand := exec.CommandContext(probeCtx, editorBinary, "--help")
+	probeCommand.WaitDelay = terminalCommandWaitDelay
+	output, err := probeCommand.CombinedOutput()
 	if err != nil && len(output) == 0 {
 		return false
 	}
@@ -709,51 +945,107 @@ is_protected_long_name() {
 	return 1
 }
 
-is_protected_shorthand_group() {
-	local shorthands="${1#-}"
-	local char
-	while [[ -n "$shorthands" ]]; do
-		char="${shorthands:0:1}"
-		if [[ "$char" == "s" ]]; then
+shorthand_takes_value() {
+	local command="$1"
+	local flag="$2"
+	case "$flag" in
+		n|o|v|c|l|k|L)
 			return 0
-		fi
-		if [[ ${#shorthands} -gt 2 && "${shorthands:1:1}" == "=" ]]; then
-			return 1
-		fi
-		case "$char" in
-			n|o|v|c|l|k)
+			;;
+		f)
+			if [[ -z "$command" ]]; then
 				return 1
-				;;
-		esac
-		shorthands="${shorthands:1}"
-	done
+			fi
+			case "$command" in
+				apply|create|delete|replace|diff|patch|get|describe|label|annotate|taint|expose|scale|autoscale|set|wait|rollout|edit|debug|auth|convert|certificate|exec)
+					return 0
+					;;
+			esac
+			return 1
+			;;
+		p)
+			case "$command" in
+				patch|proxy)
+					return 0
+					;;
+			esac
+			return 1
+			;;
+		u|w|P)
+			if [[ "$command" == "proxy" ]]; then
+				return 0
+			fi
+			return 1
+			;;
+	esac
 	return 1
 }
 
-is_protected_flag() {
-	local arg="$1"
-	[[ "$arg" == -* ]] || return 1
-	local name="${arg%%%%=*}"
-	if [[ "$name" == --* ]]; then
-		name="${name#--}"
-	else
-		name="${name#-}"
-	fi
-	name="${name//_/-}"
-	if is_protected_long_name "$name"; then
-		return 0
-	fi
-	if [[ "$arg" == --* ]]; then
-		return 1
-	fi
-	is_protected_shorthand_group "$arg"
+shorthand_is_boolean() {
+	local command="$1"
+	local flag="$2"
+	case "$flag" in
+		h|i|t|A|R|q)
+			return 0
+			;;
+		f)
+			if [[ "$command" == "logs" ]]; then
+				return 0
+			fi
+			return 1
+			;;
+		p)
+			if [[ "$command" == "logs" ]]; then
+				return 0
+			fi
+			return 1
+			;;
+		w)
+			case "$command" in
+				get|rollout)
+					return 0
+					;;
+			esac
+			return 1
+			;;
+	esac
+	return 1
 }
 
-for arg in "$@"; do
-	if is_protected_flag "$arg"; then
-		reject "Konfigurations-, Kontext-, Endpunkt-, TLS- und Credential-Overrides sind nicht erlaubt"
-	fi
-done
+scan_shorthand_group() {
+	local command="$1"
+	local shorthands="${2#-}"
+	local char
+	local rest
+	shorthand_protected=0
+	shorthand_skip_next=0
+	shorthand_ambiguous=0
+	while [[ -n "$shorthands" ]]; do
+		char="${shorthands:0:1}"
+		if [[ "$char" == "s" ]]; then
+			shorthand_protected=1
+			return 0
+		fi
+		if shorthand_takes_value "$command" "$char"; then
+			rest="${shorthands:1}"
+			if [[ -z "$rest" ]]; then
+				shorthand_skip_next=1
+			fi
+			return 0
+		fi
+		if shorthand_is_boolean "$command" "$char"; then
+			rest="${shorthands:1}"
+			if [[ "$rest" == "="* ]]; then
+				return 0
+			fi
+			shorthands="$rest"
+			continue
+		fi
+		shorthand_ambiguous=1
+		return 0
+	done
+	return 0
+}
 
 flag_arity() {
 	local arg="$1"
@@ -781,7 +1073,7 @@ flag_arity() {
 			echo unknown
 			return 0
 			;;
-		as|as-group|as-uid|as-user-extra|cache-dir|certificate-authority|client-certificate|client-key|cluster|context|container|field-selector|filename|kubeconfig|kuberc|kustomize|log-backtrace-at|log-dir|log-file|log-file-max-size|log-flush-frequency|namespace|output|password|profile|profile-output|proxy-url|request-timeout|selector|server|sort-by|stderrthreshold|template|tls-server-name|token|user|username|v|vmodule)
+		as|as-group|as-uid|as-user-extra|azure-container-registry-config|cache-dir|certificate-authority|client-certificate|client-key|cloud-provider-gce-l7lb-src-cidrs|cloud-provider-gce-lb-src-cidrs|cluster|context|container|default-not-ready-toleration-seconds|default-unreachable-toleration-seconds|field-manager|field-selector|filename|kubeconfig|kuberc|kustomize|log-backtrace-at|log-dir|log-file|log-file-max-size|log-flush-frequency|namespace|output|password|profile|profile-output|proxy-url|request-timeout|selector|server|sort-by|stderrthreshold|subresource|template|tls-server-name|token|user|username|v|vmodule)
 			if [[ $has_eq -eq 1 ]]; then
 				echo novalue
 			else
@@ -789,7 +1081,7 @@ flag_arity() {
 			fi
 			return 0
 			;;
-		add-dir-header|alsologtostderr|disable-compression|help|insecure-skip-tls-verify|logtostderr|match-server-version|skip-headers|skip-log-headers|warnings-as-errors)
+		add-dir-header|alsologtostderr|command|disable-compression|help|insecure-skip-tls-verify|logtostderr|match-server-version|one-output|rm|skip-headers|skip-log-headers|version|warnings-as-errors)
 			echo novalue
 			return 0
 			;;
@@ -823,6 +1115,7 @@ command=""
 config_subcommand=""
 skip_next=0
 end_of_flags=0
+unknown_leading_option=0
 is_completion=0
 if [[ "${1:-}" == "__complete" || "${1:-}" == "__completeNoDesc" ]]; then
 	is_completion=1
@@ -857,7 +1150,7 @@ for arg in "$@"; do
 			novalue)
 				;;
 			*)
-				reject "Option vor dem Befehl ist nicht erlaubt"
+				unknown_leading_option=1
 				;;
 		esac
 		continue
@@ -868,6 +1161,89 @@ for arg in "$@"; do
 		config_subcommand="$arg"
 	fi
 done
+
+scan_skip_next=0
+scan_end_of_flags=0
+scan_command=""
+scan_skip_first=$is_completion
+scan_args=("$@")
+scan_index=0
+scan_count=${#scan_args[@]}
+while [[ $scan_index -lt $scan_count ]]; do
+	arg="${scan_args[$scan_index]}"
+	scan_index=$((scan_index + 1))
+	if [[ $scan_skip_first -eq 1 ]]; then
+		scan_skip_first=0
+		continue
+	fi
+	if [[ $scan_skip_next -eq 1 ]]; then
+		scan_skip_next=0
+		continue
+	fi
+	if [[ $scan_end_of_flags -eq 1 ]]; then
+		continue
+	fi
+	next_arg=""
+	if [[ $scan_index -lt $scan_count ]]; then
+		next_arg="${scan_args[$scan_index]}"
+	fi
+	if [[ "$arg" == "--" ]]; then
+		scan_end_of_flags=1
+		continue
+	fi
+	case "$arg" in
+		--*)
+			name="${arg%%%%=*}"
+			name="${name#--}"
+			name="${name//_/-}"
+			if is_protected_long_name "$name"; then
+				reject "Konfigurations-, Kontext-, Endpunkt-, TLS- und Credential-Overrides sind nicht erlaubt"
+			fi
+			if [[ "$arg" != *=* ]]; then
+				scan_arity="$(flag_arity "$arg")"
+				case "$scan_arity" in
+					value)
+						scan_skip_next=1
+						;;
+					novalue)
+						;;
+					*)
+						if [[ -n "$next_arg" && ( "$next_arg" == "--" || "$next_arg" == -* ) ]]; then
+							reject "Mehrdeutige Option ist nicht erlaubt"
+						fi
+						;;
+				esac
+			fi
+			;;
+		-*)
+			name="${arg%%%%=*}"
+			name="${name#-}"
+			name="${name//_/-}"
+			if is_protected_long_name "$name"; then
+				reject "Konfigurations-, Kontext-, Endpunkt-, TLS- und Credential-Overrides sind nicht erlaubt"
+			fi
+			scan_shorthand_group "$scan_command" "$arg"
+			if [[ $shorthand_ambiguous -eq 1 ]]; then
+				reject "Mehrdeutige Option ist nicht erlaubt"
+			fi
+			if [[ $shorthand_protected -eq 1 ]]; then
+				reject "Konfigurations-, Kontext-, Endpunkt-, TLS- und Credential-Overrides sind nicht erlaubt"
+			fi
+			if [[ $shorthand_skip_next -eq 1 ]]; then
+				scan_skip_next=1
+			fi
+			;;
+		*)
+			if [[ -z "$scan_command" ]]; then
+				scan_command="$arg"
+			fi
+			;;
+	esac
+done
+
+if [[ $unknown_leading_option -eq 1 ]]; then
+	reject "Option vor dem Befehl ist nicht erlaubt"
+fi
 
 if [[ "$command" == "config" ]]; then
 	case "${config_subcommand:-}" in

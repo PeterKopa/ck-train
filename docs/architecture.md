@@ -117,8 +117,13 @@ HTTP/1.1 or later, `Connection` containing the `upgrade` token, `Upgrade`
 containing the `websocket` token, `Sec-WebSocket-Version: 13`, and a valid
 base64-encoded 16-byte `Sec-WebSocket-Key`. Malformed or non-upgrade handshake
 requests receive `426` JSON `"websocket upgrade required"` with an `Upgrade:
-websocket` response header. The shell is a restricted `bash` instance with
-learning guardrails:
+websocket` response header. Pre-upgrade setup (target preflight, editor probe,
+completion, and tool and sandbox creation) runs under a 10s context budget;
+subprocess completion and editor probes use `WaitDelay` so inherited-pipe
+cleanup stays bounded within that budget. Synchronous filesystem operations
+follow OS scheduling rather than a strict wall-clock deadline. The browser
+WebSocket connect timeout is 12s, slightly longer than that server setup
+budget. The shell is a restricted `bash` instance with learning guardrails:
 
 - A temporary working directory is created per session and used as `HOME`.
 - `PATH` is restricted to a custom tool directory that exposes wrappers for
@@ -127,11 +132,18 @@ learning guardrails:
   scoped to the intended kind cluster with no exec credential plugins. The
   `kubectl` wrapper rejects arguments that override the training kubeconfig or
   target — including `--kuberc`, `--proxy-url`, and `--as-user-extra`,
-  normalized underscore and shorthand variants, and grouped short-option forms
-  — and fails closed on unrecognized options before the command and during
-  completion handling. Kubectl dispatches from the terminal wrapper and
-  completion helper run with kuberc preferences disabled (`KUBERC=off`,
-  `KUBECTL_KUBERC=false`).
+  normalized underscore and shorthand variants, grouped protected shorthands,
+  and config-mutating commands — and fails closed on unrecognized options
+  before the command and during completion handling. Flag scanning stops at
+  `--`, preserving remote command arguments after it (for example
+  `kubectl exec pod/web -- ls -s /tmp`), and value-taking shorthand flags are
+  accounted for by subcommand so unambiguous forms such as
+  `kubectl apply -fservice.yaml` and `kubectl apply -f service.yaml` are
+  accepted. Ambiguous flag-boundary cases fail closed, including unknown
+  value-taking options followed by `--` or a dash-prefixed token, and shorthand
+  options whose value-taking behavior cannot be resolved before the command is
+  known. Kubectl dispatches from the terminal wrapper and completion helper run
+  with kuberc preferences disabled (`KUBERC=off`, `KUBECTL_KUBERC=false`).
 - The sandbox directory, tool directory, training kubeconfig, PTY, and session
   slot are cleaned up when the session ends.
 
@@ -152,9 +164,15 @@ PTY byte stream. The handler limits concurrent terminal sessions, caps client
 messages at 64 KiB, clamps resize requests, bounds writes with deadlines, and
 uses ping/pong heartbeats with read deadlines to detect unresponsive clients.
 Input delivery is bounded; when the input queue fills, the server terminates
-the session and runs cleanup instead of silently discarding input. When the
-shell exits or the peer becomes unresponsive, the server closes the
-connection, cleans up session resources, and releases the PTY and session slot.
+the session and runs cleanup instead of silently discarding input. On normal
+shell exit or PTY read end, the server uses one aggregate 2s drain budget
+across PTY completion and WebSocket writer draining. It sends a normal
+WebSocket close (code `1000`) only when draining completes within that budget;
+otherwise bounded cleanup proceeds without the normal close frame. Cleanup
+closes the connection, cleans up session resources, and releases the PTY and
+session slot. Read deadlines remain reader-owned and are not used to bound
+draining. Abnormal teardown paths (peer disconnect or unresponsive peer, input
+queue overflow) keep bounded cleanup.
 
 ### `internal/challenges` — Challenge Model
 

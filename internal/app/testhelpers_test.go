@@ -155,9 +155,19 @@ func TestMain(m *testing.M) {
 	terminalPingInterval = 60 * time.Millisecond
 	terminalShellWaitTimeout = 300 * time.Millisecond
 	terminalInputBuffer = 1
-	if os.Getenv("CKTRAIN_TEST_TERMINAL_MODE") == "stalled-write" {
+	switch os.Getenv("CKTRAIN_TEST_TERMINAL_MODE") {
+	case "stalled-write":
 		terminalPongWait = 0
 		terminalPingInterval = 0
+	case "setup-timeout":
+		terminalSetupTimeout = 50 * time.Millisecond
+	case "drain-budget":
+		// An effectively zero drain budget makes budget exhaustion
+		// deterministic on normal shell exit without PTY/socket races.
+		terminalDrainTimeout = time.Nanosecond
+	case "setup-subprocess-timeout":
+		terminalSetupTimeout = time.Second
+		terminalCommandWaitDelay = 50 * time.Millisecond
 	}
 	os.Exit(m.Run())
 }
