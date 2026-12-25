@@ -20,7 +20,7 @@ Responsibilities:
 - Only `git-manager` stages, commits, and pushes; `implementer` and `tester` leave the Git index untouched. Temporary spike and debug files are removed before completion.
 - Keep temporary probe commits on a separate throwaway branch; the feature branch is cut from `origin/main` and contains only the final changes.
 - Before `tester` or `reviewer` start, check the cleanup gate: temporary debug files and CI jobs are removed, the worktree and the index hold only changes of the approved scope, and configuration files stay within the approved scope.
-- Include a progress bar per story in every status report.
+- Include a progress bar per story in every status report, one line per story: a running story number, a bar of 20 filled or empty cells, a percentage marked with `~` when estimated, and a short note on the current step or on what the story waits for; a completed story can omit the note. Example: `Story 1  [███████████████░░░░░]  ~75 %  checkpoints 1 and 2 pass; findings for checkpoint 3 are being fixed`.
 - For corrections, resume the same `implementer` session for up to three fix rounds while its context is intact; after three unsuccessful rounds, ask the user to choose a model and delegate the open findings to a fresh `implementer` with that model, the original request, the current changes, and the findings.
 - Ask the user when requirements are ambiguous, guidance conflicts, or correction attempts repeatedly fail. Keep model/provider/variant selection under operator control and report any problem instead.
 - Plans are stored as GitHub issues: have planner draft the plan, have reviewer review it, then create or update the issue with gh issue create or gh issue edit.
