@@ -35,6 +35,11 @@ All paths inside `challenge.yaml` must be relative to the challenge directory an
 
 ## `challenge.yaml` Schema
 
+A `challenge.yaml` file contains exactly one YAML document with unique mapping
+keys. Empty files, additional documents, invalid trailing content and duplicate
+mapping keys produce a `parse <path>: ...` error; this applies to challenge
+definitions, not to referenced Kubernetes manifests.
+
 ```yaml
 apiVersion: cktrain.dev/v1alpha1  # Required exact value
 kind: Challenge                   # Required exact value

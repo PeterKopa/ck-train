@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 type Registry struct {
@@ -35,7 +35,7 @@ func LoadDir(root string) (*Registry, error) {
 		}
 
 		var challenge Challenge
-		if err := yaml.Unmarshal(content, &challenge); err != nil {
+		if err := yaml.Load(content, &challenge); err != nil {
 			return fmt.Errorf("parse %s: %w", path, err)
 		}
 

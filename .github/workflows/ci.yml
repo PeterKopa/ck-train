@@ -79,6 +79,9 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Check Go module tidiness
+        run: go mod tidy -diff
+
       # kubectl, vim, and jq are pinned in mise.toml. Install them via mise so
       # CI uses the same versions as the devcontainer instead of runner
       # defaults or apt packages.

@@ -139,7 +139,7 @@
     {
       "groupName": "go-modules",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
+      "separateMajorMinor": true,
       "separateMinorPatch": false,
       "matchManagers": ["gomod"],
       "matchDepTypes": ["require", "indirect"],
@@ -151,7 +151,7 @@
     {
       "groupName": "kubernetes-modules",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
+      "separateMajorMinor": true,
       "separateMinorPatch": false,
       "matchManagers": ["gomod"],
       "matchDepTypes": ["require", "indirect"],

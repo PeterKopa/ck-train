@@ -385,6 +385,70 @@ func TestLoadDirValidatesSchemaIdentityFields(t *testing.T) {
 	}
 }
 
+func TestLoadDirRejectsStrictYAMLDocuments(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		transform func(string) string
+	}{
+		{
+			name:      "empty file",
+			transform: func(string) string { return "" },
+		},
+		{
+			name:      "second YAML document",
+			transform: func(valid string) string { return valid + "---\napiVersion: v1\nkind: Namespace\n" },
+		},
+		{
+			name:      "invalid trailing content after document end",
+			transform: func(valid string) string { return valid + "...\n[unterminated\n" },
+		},
+		{
+			name: "duplicate mapping key",
+			transform: func(valid string) string {
+				return strings.Replace(valid, "  title: Fixture\n", "  title: Fixture\n  title: Duplicate\n", 1)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			dir := filepath.Join(root, "strict-yaml")
+			writeChallengeFixture(t, dir, "strict-yaml", "c1")
+			path := filepath.Join(dir, "challenge.yaml")
+			valid, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read challenge fixture: %v", err)
+			}
+			if err := os.WriteFile(path, []byte(tc.transform(string(valid))), 0o600); err != nil {
+				t.Fatalf("write challenge yaml: %v", err)
+			}
+
+			_, err = LoadDir(root)
+			wantPrefix := "parse " + path + ": "
+			if err == nil || !strings.HasPrefix(err.Error(), wantPrefix) {
+				t.Fatalf("expected error starting with %q, got %v", wantPrefix, err)
+			}
+		})
+	}
+}
+
+func TestLoadDirBundledChallenges(t *testing.T) {
+	t.Parallel()
+
+	registry, err := LoadDir(filepath.Join("..", "..", "challenges"))
+	if err != nil {
+		t.Fatalf("load bundled challenges: %v", err)
+	}
+	if _, ok := registry.Get("basic-workload"); !ok {
+		t.Fatal("expected bundled challenge basic-workload to be loaded")
+	}
+}
+
 func writeChallengeFixture(t *testing.T, dir string, id string, checkID string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(dir, "solution"), 0o750); err != nil {
