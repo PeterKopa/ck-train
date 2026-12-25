@@ -219,6 +219,67 @@ users:
 	}
 }
 
+func TestTerminalSandboxQuotedJSONPatchReachesKubectlAsSingleArg(t *testing.T) {
+	requireTerminalTools(t, "kubectl", "tee", "ls", "whoami")
+
+	tools := newFakeTerminalTools(t)
+	const jsonPatch = `[{"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "example.invalid/demo:v1"}]`
+
+	toolPath := t.TempDir()
+	if err := writeKubectlWrapper(filepath.Join(toolPath, "kubectl"), filepath.Join(tools.binDir, "kubectl"), tools.kubeconfigPath); err != nil {
+		t.Fatalf("writeKubectlWrapper failed: %v", err)
+	}
+	rcFile, err := buildTerminalRC(context.Background(), toolPath, tools.kubeconfigPath)
+	if err != nil {
+		t.Fatalf("buildTerminalRC failed: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name      string
+		patchFlag string
+		wantPatch []string
+	}{
+		{name: "attached equals form", patchFlag: "-p=" + shellSingleQuote(jsonPatch), wantPatch: []string{"-p=" + jsonPatch}},
+		{name: "separate value form", patchFlag: "-p " + shellSingleQuote(jsonPatch), wantPatch: []string{"-p", jsonPatch}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// buildTerminalRC invokes the fake kubectl once to generate completion; clear that record.
+			if err := os.Remove(tools.kubectlRecord); err != nil && !os.IsNotExist(err) {
+				t.Fatalf("remove record: %v", err)
+			}
+
+			payload := "kubectl patch deployment demo -n approved --type=json " + tc.patchFlag
+			out, runErr := runTerminalSandboxPayload(payload, rcFile, t.TempDir(), toolPath, tools.kubeconfigPath)
+			if runErr != nil {
+				t.Fatalf("expected quoted JSON patch command to succeed, got %v, output: %q", runErr, out)
+			}
+
+			lines := strings.Split(strings.TrimSuffix(tools.record(), "\n"), "\n")
+			want := []string{
+				"--kubeconfig", tools.kubeconfigPath,
+				"patch", "deployment", "demo", "-n", "approved", "--type=json",
+			}
+			want = append(want, tc.wantPatch...)
+			want = append(want,
+				"KUBECONFIG="+tools.kubeconfigPath, "KUBERNETES_MASTER=UNSET", "KUBERC=off", "KUBECTL_KUBERC=false",
+			)
+			if strings.Join(lines, "\n") != strings.Join(want, "\n") {
+				t.Fatalf("unexpected kubectl invocation:\ngot:\n%v\nwant:\n%v\noutput: %q", lines, want, out)
+			}
+
+			var patchArgs []string
+			for _, arg := range lines {
+				if strings.Contains(arg, jsonPatch) {
+					patchArgs = append(patchArgs, arg)
+				}
+			}
+			if len(patchArgs) != 1 || !strings.Contains(patchArgs[0], " ") || strings.Contains(patchArgs[0], "'") {
+				t.Fatalf("expected JSON patch in exactly one argv element with internal spaces and no single quotes, got %q", patchArgs)
+			}
+		})
+	}
+}
+
 func runTerminalSandboxPayload(payload string, rcFile string, sandboxDir string, toolPath string, approvedKubeconfig string) (string, error) {
 	// Production runs bash with --rcfile FILE -i so the startup file is read before restrictions
 	// are enforced (bash manual §6.10: "restrictions are enforced after any startup files are
