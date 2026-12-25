@@ -38,6 +38,9 @@ func TestStory0Probe(t *testing.T) {
 	}
 	chromePath := os.Getenv("CHROME_PATH")
 	if chromePath == "" {
+		chromePath = os.Getenv("CHROME")
+	}
+	if chromePath == "" {
 		t.Fatal("CHROME_PATH is required")
 	}
 	ns := fmt.Sprintf("ck-train-e2e-s0-ci-%d", time.Now().UnixNano()%1000000)
