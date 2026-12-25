@@ -291,4 +291,4 @@ Key external dependencies:
 | `k8s.io/apimachinery` | Kubernetes object types and REST mapper |
 | `gorilla/websocket` | WebSocket upgrade for the terminal |
 | `creack/pty` | PTY allocation for the in-browser shell |
-| `gopkg.in/yaml.v3` | YAML parsing for challenge files |
+| `go.yaml.in/yaml/v4` | YAML parsing for challenge files |

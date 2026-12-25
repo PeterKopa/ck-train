@@ -190,6 +190,9 @@ make test
 go test ./...
 ```
 
+From the repository root, `go mod tidy -diff` reports whether `go.mod` and
+`go.sum` are tidy without rewriting them. `make check` stays unchanged.
+
 The tests in `internal/app/terminal_test.go` and
 `internal/app/terminal_security_test.go` cover the WebSocket terminal sandbox
 (origin validation, path escaping, and related security invariants) and do not
@@ -200,9 +203,10 @@ part of `go test ./...`. `whoami` is additionally required for terminal tool
 setup, so for `TestTerminalSandbox_RejectsCommonEscapeVectors` a missing
 `whoami` makes setup fail rather than the test skipping.
 
-The CI `test` job runs `go test ./...` and additionally enforces the terminal
-security suite. The job sets up `mise` to install the pinned `kubectl`, `vim`,
-and `jq` from `mise.toml`, matching the devcontainer versions and avoiding
+The CI `test` job runs `go mod tidy -diff` after the Go setup and fails on
+module-file drift before it runs `go test ./...`; it additionally enforces the
+terminal security suite. The job sets up `mise` to install the pinned `kubectl`,
+`vim`, and `jq` from `mise.toml`, matching the devcontainer versions and avoiding
 CI/devcontainer drift. Its `Verify terminal test prerequisites` step then
 verifies that `/bin/bash`, `kubectl`, `tee`, `ls`, `whoami`, `vim`, and `jq` are
 available, ensuring the terminal prerequisites and JSON gate tool exist before
@@ -284,9 +288,9 @@ only to the Renovate step.
 
 ### Topic groups
 
-Renovate grouping is configured to open one pull request per topic. All groups
-work with the GitHub App token, including GitHub Actions updates that touch
-files under `.github/workflows/`:
+Renovate grouping is generally configured to open one pull request per topic.
+All groups work with the GitHub App token, including GitHub Actions updates that
+touch files under `.github/workflows/`:
 
 - **Go toolchain** — updates the `go` directive in `go.mod` and the `go` pin in
   `mise.toml` together.
@@ -303,6 +307,18 @@ files under `.github/workflows/`:
   `mise.toml` pin.
 - **Renovate engine** — its own group for the `npm:renovate` pin in
   `mise.toml`.
+
+The Go modules and Kubernetes modules topics set `separateMajorMinor: true`, so
+Renovate can open up to two pull requests per topic: one for major updates
+(branch `renovate/major-go-modules` or `renovate/major-kubernetes-modules`) and
+one combining minor and patch updates (branch `renovate/go-modules` or
+`renovate/kubernetes-modules`). A major pull request is titled with ` (major)`
+when it holds a single update or updates with different target major numbers;
+when several updates share a target major number, the title carries that version
+instead, for example `chore(deps): update go-modules to v4`. A major pull request
+that only adds an unused module path fails `go mod tidy -diff` and needs a manual
+or upstream migration before merge; tidy minor and patch pull requests can
+proceed independently.
 
 ### Merge Confidence
 
