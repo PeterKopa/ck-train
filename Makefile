@@ -1,25 +1,37 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-KIND_CLUSTER_NAME ?= $(or $(CKTRAIN_KIND_CLUSTER),$(notdir $(CURDIR))-kind)
+# Capture raw overrides as data via $(value) so Make does not expand them;
+# recipes resolve and validate the data in the shell before quoting each use.
+RAW_KIND_CLUSTER_NAME := $(value KIND_CLUSTER_NAME)
+RAW_CKTRAIN_KIND_CLUSTER := $(value CKTRAIN_KIND_CLUSTER)
+unexport KIND_CLUSTER_NAME CKTRAIN_KIND_CLUSTER
+export RAW_KIND_CLUSTER_NAME RAW_CKTRAIN_KIND_CLUSTER
+
+# Precedence: KIND_CLUSTER_NAME, then CKTRAIN_KIND_CLUSTER, then <directory>-kind.
+# An invalid derived default falls back to ck-train-kind; invalid overrides fail.
+resolve_kind_cluster_name = cluster_source=""; cluster_name=""; if [ -n "$${RAW_KIND_CLUSTER_NAME:-}" ]; then cluster_source="KIND_CLUSTER_NAME"; cluster_name="$$RAW_KIND_CLUSTER_NAME"; elif [ -n "$${RAW_CKTRAIN_KIND_CLUSTER:-}" ]; then cluster_source="CKTRAIN_KIND_CLUSTER"; cluster_name="$$RAW_CKTRAIN_KIND_CLUSTER"; else cluster_source="derived directory default"; cluster_base="$$(basename "$$PWD")"; cluster_name="$${cluster_base}-kind"; if ! [[ "$$cluster_name" =~ ^[A-Za-z0-9._-]+$$ ]]; then cluster_name="ck-train-kind"; fi; fi; if ! [[ "$$cluster_name" =~ ^[A-Za-z0-9._-]+$$ ]]; then printf 'invalid kind cluster name from %s: must match ^[A-Za-z0-9._-]+$$\n' "$$cluster_source" >&2; exit 2; fi
 
 .PHONY: help
 help:
-	@echo "Available targets:"
-	@echo "  make run               - start ck-train locally"
-	@echo "  make test              - run Go tests without a cluster"
-	@echo "  make test-integration  - test basic-workload on the devcontainer kind cluster"
-	@echo "  make check             - run lint, tests, and vulnerability checks"
-	@echo "  make tilt-check        - verify Tilt installation/setup"
-	@echo "  make cluster-info      - show kubectl cluster-info"
-	@echo "  make get-nodes         - show nodes"
-	@echo "  make kind-create       - create Kind cluster ($(KIND_CLUSTER_NAME))"
-	@echo "  make kind-delete       - delete Kind cluster ($(KIND_CLUSTER_NAME))"
-	@echo "  make cluster-health    - context/API/node health check"
-	@echo "  make tilt-up           - start Tilt"
+	@set -euo pipefail; $(resolve_kind_cluster_name); \
+	printf 'Available targets:\n'; \
+	printf '  make run               - start ck-train locally\n'; \
+	printf '  make test              - run Go tests without a cluster\n'; \
+	printf '  make test-integration  - test basic-workload on the devcontainer kind cluster\n'; \
+	printf '  make check             - run lint, tests, and vulnerability checks\n'; \
+	printf '  make tilt-check        - verify Tilt installation/setup\n'; \
+	printf '  make cluster-info      - show kubectl cluster-info\n'; \
+	printf '  make get-nodes         - show nodes\n'; \
+	printf '  make kind-create       - create Kind cluster (%s)\n' "$$cluster_name"; \
+	printf '  make kind-delete       - delete Kind cluster (%s)\n' "$$cluster_name"; \
+	printf '  make cluster-health    - context/API/node health check\n'; \
+	printf '  make tilt-up           - start Tilt\n'
 
 .PHONY: run
 run:
+	@set -euo pipefail; $(resolve_kind_cluster_name); \
+	export CKTRAIN_KIND_CLUSTER="$$cluster_name"; \
 	go run ./cmd/ck-train
 
 .PHONY: test
@@ -27,8 +39,9 @@ test:
 	go test ./...
 
 .PHONY: test-integration
-test-integration: export CKTRAIN_KIND_CLUSTER := $(KIND_CLUSTER_NAME)
 test-integration:
+	@set -euo pipefail; $(resolve_kind_cluster_name); \
+	export CKTRAIN_KIND_CLUSTER="$$cluster_name"; \
 	go run ./internal/integration
 
 .PHONY: cluster-info
@@ -41,11 +54,13 @@ get-nodes:
 
 .PHONY: kind-create
 kind-create:
-	kind create cluster --config .devcontainer/kindconfig.yaml --name $(KIND_CLUSTER_NAME)
+	@set -euo pipefail; $(resolve_kind_cluster_name); \
+	kind create cluster --config .devcontainer/kindconfig.yaml --name="$$cluster_name"
 
 .PHONY: kind-delete
 kind-delete:
-	kind delete cluster --name $(KIND_CLUSTER_NAME)
+	@set -euo pipefail; $(resolve_kind_cluster_name); \
+	kind delete cluster --name="$$cluster_name"
 
 .PHONY: cluster-health
 cluster-health:
@@ -75,6 +90,8 @@ cluster-health:
 
 .PHONY: tilt-up
 tilt-up:
+	@set -euo pipefail; $(resolve_kind_cluster_name); \
+	export CKTRAIN_KIND_CLUSTER="$$cluster_name"; \
 	tilt up
 
 .PHONY: check

@@ -5,6 +5,9 @@ ARG BREW_PREFIX=/home/linuxbrew/.linuxbrew
 
 USER root
 
+# Intentional mutable inputs: Debian apt packages are pinned only by the
+# digest-pinned base image's package repositories, and the Homebrew HEAD
+# installer, formulas, and bottles remain upstream inputs below.
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends build-essential curl file git procps \
 	&& rm -rf /var/lib/apt/lists/*
@@ -44,7 +47,7 @@ RUN cd /tmp/mise \
 	test -n "$resolved" || continue; \
 	sudo ln -sf "$resolved" "/usr/local/bin/$command_name" || exit 1; \
 	done \
-	&& for cmd in go kind kubectl tilt golangci-lint govulncheck act helm vim arbitre; do \
+	&& for cmd in go kind kubectl tilt golangci-lint govulncheck act helm vim jq arbitre; do \
 	test -x "/usr/local/bin/$cmd" || { echo "missing /usr/local/bin/$cmd" >&2; exit 1; }; \
 	done \
 	&& rm -rf /tmp/mise

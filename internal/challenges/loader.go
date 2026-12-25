@@ -78,6 +78,30 @@ func (r *Registry) Get(id string) (Challenge, bool) {
 }
 
 func validateChallenge(challenge Challenge) error {
+	const (
+		supportedAPIVersion = "cktrain.dev/v1alpha1"
+		supportedKind       = "Challenge"
+		supportedCluster    = "kind"
+	)
+
+	if challenge.APIVersion == "" {
+		return fmt.Errorf("apiVersion is required")
+	}
+	if challenge.APIVersion != supportedAPIVersion {
+		return fmt.Errorf("apiVersion %q is unsupported (expected %q)", challenge.APIVersion, supportedAPIVersion)
+	}
+	if challenge.Kind == "" {
+		return fmt.Errorf("kind is required")
+	}
+	if challenge.Kind != supportedKind {
+		return fmt.Errorf("kind %q is unsupported (expected %q)", challenge.Kind, supportedKind)
+	}
+	if challenge.Spec.Cluster == "" {
+		return fmt.Errorf("spec.cluster is required")
+	}
+	if challenge.Spec.Cluster != supportedCluster {
+		return fmt.Errorf("spec.cluster %q is unsupported (expected %q)", challenge.Spec.Cluster, supportedCluster)
+	}
 	if challenge.Metadata.ID == "" {
 		return fmt.Errorf("metadata.id is required")
 	}

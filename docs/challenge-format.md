@@ -4,6 +4,14 @@ Challenges are self-contained directory packages. The application discovers and
 loads them from the `challenges/` directory at startup. No Go code changes are
 needed to add new challenges — content is entirely data-driven.
 
+Challenge packages are trusted operational input: setup and reset manifests are
+applied or deleted against the configured kind cluster. Review imported setup,
+reset, and solution manifests before use, and run unfamiliar content only
+against a disposable kind cluster. Start, reset, and verify operations validate
+and bind to the expected kind target before accessing the cluster; target
+binding does not make challenge content trustworthy and does not attest
+provider provenance.
+
 ---
 
 ## Directory Structure
@@ -28,40 +36,47 @@ All paths inside `challenge.yaml` must be relative to the challenge directory an
 ## `challenge.yaml` Schema
 
 ```yaml
-apiVersion: cktrain.dev/v1alpha1
-kind: Challenge
+apiVersion: cktrain.dev/v1alpha1  # Required exact value
+kind: Challenge                   # Required exact value
 metadata:
-  id: <string>               # Unique identifier, must match directory name
-  title: <string>            # Human-readable title
-  difficulty: <string>       # beginner | intermediate | advanced
+  id: <string>                    # Unique identifier, must match directory name
+  title: <string>                 # Human-readable title
+  difficulty: <string>            # beginner | intermediate | advanced
   tags:
-    - <string>               # e.g. cka, ckad, deployment, service
+    - <string>                    # e.g. cka, ckad, deployment, service
 
 spec:
-  cluster: kind              # Target cluster type (currently only "kind")
-  summary: <string>          # One-line task description shown in the list view
+  cluster: kind                   # Required exact value (currently only "kind")
+  summary: <string>               # One-line task description shown in the list view
   instructions:
-    - <string>               # Step-by-step task description (ordered list)
+    - <string>                    # Step-by-step task description (ordered list)
 
   setup:
     apply:
-      - <path>               # Manifests applied when the challenge starts
+      - <path>                    # Manifests applied when the challenge starts
   reset:
     delete:
-      - <path>               # Manifests deleted during reset
+      - <path>                    # Manifests deleted during reset
     apply:
-      - <path>               # Optional: manifests re-applied after delete
+      - <path>                    # Optional: manifests re-applied after delete
 
   hints:
-    - title: <string>        # Short hint title shown in the UI
-      file: <path>           # Path to the Markdown hint file
+    - title: <string>             # Short hint title shown in the UI
+      file: <path>                # Path to the Markdown hint file
 
   solution:
-    file: <path>             # Path to the YAML reference solution
+    file: <path>                  # Path to the YAML reference solution
 
   checks:
-    - <Check>                # List of declarative verification checks
+    - <Check>                     # List of declarative verification checks
 ```
+
+`apiVersion` must be exactly `cktrain.dev/v1alpha1`, `kind` must be exactly
+`Challenge`, and `spec.cluster` must be exactly `kind`. Missing or unsupported
+values fail challenge loading with a field-specific error (and the server does
+not start with an invalid registry). There is no implicit migration for local
+challenge files missing these identity fields; update them to the exact
+supported values.
 
 ---
 
@@ -210,6 +225,18 @@ checking the target port.
 See [challenges/basic-workload/challenge.yaml](../challenges/basic-workload/challenge.yaml)
 for a fully annotated real-world example covering all currently supported check
 types.
+
+### Basic Workload Training Fixture
+
+The shipped `basic-workload` reference solution uses the `nginx:1.27` image,
+container port 80, and three replicas. Its Deployment container intentionally
+omits `runAsNonRoot: true` and `allowPrivilegeEscalation: false`; these are
+accepted training-fixture risks rather than defects to auto-fix. The stock
+image is not expected to start with `runAsNonRoot: true` alone, and adding
+`allowPrivilegeEscalation: false` plus capability drops is optional
+defense-in-depth that requires compatibility testing. Run this fixture against
+the validated, disposable kind target described above; target binding applies
+to the shipped challenge fixtures as well.
 
 ---
 

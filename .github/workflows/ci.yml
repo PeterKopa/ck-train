@@ -50,8 +50,18 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: golangci-lint (inkl. gosec)
-        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+      # golangci-lint is pinned in mise.toml. Install it via mise so CI uses
+      # the same version as the devcontainer instead of an unpinned/latest
+      # action resolution.
+      - name: Setup mise
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          minimum_release_age: 7d
+          install: true
+          install_args: "golangci-lint"
+
+      - name: Run golangci-lint (inkl. gosec)
+        run: golangci-lint run ./...
 
   test:
     name: go test
@@ -69,11 +79,59 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Install kubectl
-        uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+      # kubectl, vim, and jq are pinned in mise.toml. Install them via mise so
+      # CI uses the same versions as the devcontainer instead of runner
+      # defaults or apt packages.
+      - name: Setup mise
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          minimum_release_age: 7d
+          install: true
+          install_args: "kubectl vim jq"
+
+      # The terminal sandbox and security tests skip automatically when their
+      # local prerequisites are missing. A plain `go test ./...` in CI could
+      # therefore pass without ever exercising the terminal security guards.
+      # Verify every prerequisite here so the focused suite below runs its
+      # checks instead of skipping them.
+      - name: Verify terminal test prerequisites
+        run: |
+          set -euo pipefail
+          if [ ! -x /bin/bash ]; then
+            echo "missing /bin/bash required by the terminal sandbox tests" >&2
+            exit 1
+          fi
+          for tool in kubectl tee ls whoami vim jq; do
+            if ! command -v "${tool}" >/dev/null 2>&1; then
+              echo "missing terminal test prerequisite: ${tool}" >&2
+              exit 1
+            fi
+          done
 
       - name: Run tests
         run: go test ./...
+
+      # Run the focused terminal sandbox/security suite uncached and require
+      # evidence from the JSON event stream that tests actually passed and
+      # none were skipped. Without this check, a silent no-op or an automatic
+      # skip could let CI go green without testing the security guards.
+      - name: Run terminal security suite
+        env:
+          CKTRAIN_REQUIRE_TERMINAL_TOOLS: "1"
+        run: |
+          set -euo pipefail
+          report="${RUNNER_TEMP}/terminal-security.json"
+          go test ./internal/app -run '^TestTerminal(Sandbox|Security)' -count=1 -v -json | tee "${report}"
+          passed="$(jq -s '[.[] | select(.Action == "pass" and ((.Test // "") | test("^TestTerminal(Sandbox|Security)")))] | length' "${report}")"
+          if [ "${passed}" -eq 0 ]; then
+            echo "No TestTerminalSandbox/TestTerminalSecurity test passed; CI requires the terminal security suite to run so the security guards are actually exercised." >&2
+            exit 1
+          fi
+          skipped="$(jq -s '[.[] | select(.Action == "skip" and ((.Test // "") | test("^TestTerminal(Sandbox|Security)")))] | length' "${report}")"
+          if [ "${skipped}" -ne 0 ]; then
+            echo "Terminal security suite reported ${skipped} skipped test(s); CI requires these tests to run because they auto-skip locally when prerequisites are missing." >&2
+            exit 1
+          fi
 
   govulncheck:
     name: govulncheck
@@ -85,14 +143,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      # govulncheck is pinned in mise.toml and its Go backend requires the
+      # mise-managed Go toolchain, so CI lets mise install the pinned Go and
+      # govulncheck from mise.toml (same as the devcontainer).
+      - name: Setup mise
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          minimum_release_age: 7d
+          install: true
+          install_args: "go go:golang.org/x/vuln/cmd/govulncheck"
 
       - name: Run govulncheck
         run: govulncheck ./...
@@ -117,7 +176,7 @@ jobs:
       - name: Validate Renovate config
         run: renovate-config-validator --strict --no-global renovate.json
 
-      - name: Check paired version pins
+      - name: Check paired Go version pin
         run: |
           go_mod_version="$(awk '$1 == "go" { print $2; exit }' go.mod)"
           go_mise_version="$(sed -n 's|^go[[:space:]]*=[[:space:]]*"\([^"]*\)"$|\1|p' mise.toml)"
@@ -126,11 +185,4 @@ jobs:
             exit 1
           fi
 
-          govulncheck_ci_version="$(sed -n 's|^[[:space:]]*run: go install golang\.org/x/vuln/cmd/govulncheck@\(v[0-9][0-9.]*\)$|\1|p' .github/workflows/ci.yml | head -n 1)"
-          govulncheck_mise_version="$(sed -n 's|^"go:golang\.org/x/vuln/cmd/govulncheck"[[:space:]]*=[[:space:]]*"\([^"]*\)"$|\1|p' mise.toml)"
-          if [ -z "${govulncheck_ci_version}" ] || [ "${govulncheck_ci_version}" != "${govulncheck_mise_version}" ]; then
-            echo "govulncheck version mismatch: ci.yml has '${govulncheck_ci_version:-<missing>}', mise.toml has '${govulncheck_mise_version:-<missing>}'" >&2
-            exit 1
-          fi
-
-          echo "Paired pins match: Go ${go_mod_version}, govulncheck ${govulncheck_ci_version}"
+          echo "Paired Go pin matches: ${go_mod_version}"

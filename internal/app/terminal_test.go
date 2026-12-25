@@ -1,15 +1,17 @@
 package app
 
 import (
+	"context"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNewTerminalShellCommand_UsesRestrictedBash(t *testing.T) {
 	t.Parallel()
 
-	cmd := newTerminalShellCommand("/tmp/shell.rc", "/tmp/sandbox", "/tmp/tools", "challenge-1")
+	cmd := newTerminalShellCommand("/tmp/shell.rc", "/tmp/sandbox", "/tmp/tools", "challenge-1", "/tmp/approved-kubeconfig")
 
 	if cmd.Path != "/bin/bash" {
 		t.Fatalf("expected /bin/bash, got %q", cmd.Path)
@@ -34,7 +36,7 @@ func TestNewTerminalShellCommand_UsesRestrictedBash(t *testing.T) {
 func TestNewTerminalShellCommand_RestrictsPathToToolDir(t *testing.T) {
 	t.Parallel()
 
-	cmd := newTerminalShellCommand("/tmp/shell.rc", "/tmp/sandbox", "/tmp/tools", "challenge-abc")
+	cmd := newTerminalShellCommand("/tmp/shell.rc", "/tmp/sandbox", "/tmp/tools", "challenge-abc", "/tmp/approved-kubeconfig")
 
 	pathValue, ok := envLastValue(cmd.Env, "PATH")
 	if !ok {
@@ -75,24 +77,41 @@ func TestNewTerminalShellCommand_RestrictsPathToToolDir(t *testing.T) {
 	if challengeValue != "challenge-abc" {
 		t.Fatalf("unexpected challenge id env: got %q", challengeValue)
 	}
+
+	kubeconfigValue, ok := envLastValue(cmd.Env, "KUBECONFIG")
+	if !ok || kubeconfigValue != "/tmp/approved-kubeconfig" {
+		t.Fatalf("expected dedicated KUBECONFIG, got %q (found=%t)", kubeconfigValue, ok)
+	}
 }
 
-func TestFormatTerminalInputForLog_EscapesControlChars(t *testing.T) {
-	t.Parallel()
+func TestTerminalSecurityShellEnvUsesOnlyDedicatedKubeconfig(t *testing.T) {
+	t.Setenv("KUBECONFIG", "/ambient/kubeconfig")
+	t.Setenv("KUBERNETES_MASTER", "https://ambient.invalid")
+	t.Setenv("KUBERC", "/ambient/kuberc.yaml")
+	t.Setenv("KUBECTL_KUBERC", "true")
 
-	got := formatTerminalInputForLog("ls\n\x1b[31mboom\x1b[0m\t")
+	env := terminalShellEnv("/tmp/sandbox", "/tmp/tools", "challenge-abc", "/tmp/training-kubeconfig")
+	joined := strings.Join(env, "\n")
 
-	if !strings.HasPrefix(got, "\"") || !strings.HasSuffix(got, "\"") {
-		t.Fatalf("expected quoted value, got %q", got)
+	if strings.Contains(joined, "/ambient/") || strings.Contains(joined, "KUBERNETES_MASTER=") {
+		t.Fatalf("ambient cluster config leaked into shell env: %s", joined)
 	}
-	if !strings.Contains(got, `\n`) {
-		t.Fatalf("expected newline to be escaped, got %q", got)
+	for _, want := range []string{"KUBECONFIG=/tmp/training-kubeconfig", "KUBERC=off", "KUBECTL_KUBERC=false"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %q in shell env: %s", want, joined)
+		}
 	}
-	if !strings.Contains(got, `\t`) {
-		t.Fatalf("expected tab to be escaped, got %q", got)
+	kubeconfigValues := 0
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "KUBECONFIG=") {
+			kubeconfigValues++
+			if entry != "KUBECONFIG=/tmp/training-kubeconfig" {
+				t.Fatalf("unexpected KUBECONFIG entry: %q", entry)
+			}
+		}
 	}
-	if !strings.Contains(got, `\x1b`) {
-		t.Fatalf("expected ANSI escape to be escaped, got %q", got)
+	if kubeconfigValues != 1 {
+		t.Fatalf("expected exactly one KUBECONFIG entry, got %d", kubeconfigValues)
 	}
 }
 
@@ -222,6 +241,71 @@ func TestClampPTYSize_ClampsRowsAtMax(t *testing.T) {
 	}
 	if rows != ptyMaxRows {
 		t.Fatalf("rows: expected %d, got %d", ptyMaxRows, rows)
+	}
+}
+
+func TestTerminalCommandContextReservesWaitDelayFromParentBudget(t *testing.T) {
+	t.Parallel()
+
+	parent, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	parentDeadline, _ := parent.Deadline()
+
+	child, childCancel := terminalCommandContext(parent, 2*time.Second)
+	defer childCancel()
+	childDeadline, ok := child.Deadline()
+	if !ok {
+		t.Fatal("expected child context to have a deadline")
+	}
+	want := parentDeadline.Add(-terminalCommandWaitDelay)
+	if delta := childDeadline.Sub(want); delta < -20*time.Millisecond || delta > 20*time.Millisecond {
+		t.Fatalf("parent-limited deadline = %v, want %v", childDeadline, want)
+	}
+
+	start := time.Now()
+	shorter, shorterCancel := terminalCommandContext(t.Context(), 600*time.Millisecond)
+	defer shorterCancel()
+	shorterDeadline, ok := shorter.Deadline()
+	if !ok {
+		t.Fatal("expected max-limited context to have a deadline")
+	}
+	want = start.Add(600*time.Millisecond - terminalCommandWaitDelay)
+	if delta := shorterDeadline.Sub(want); delta < -50*time.Millisecond || delta > 50*time.Millisecond {
+		t.Fatalf("max-limited deadline = %v, want %v", shorterDeadline, want)
+	}
+
+	for _, max := range []time.Duration{0, terminalCommandWaitDelay / 2} {
+		expired, expiredCancel := terminalCommandContext(t.Context(), max)
+		if expired.Err() == nil {
+			t.Errorf("expected non-positive budget for max=%s to be canceled", max)
+		}
+		expiredCancel()
+	}
+}
+
+func TestWaitForTerminalDrainExpirationBetweenPhases(t *testing.T) {
+	t.Parallel()
+
+	stopCh := make(chan struct{})
+	done := make(chan struct{})
+	deadline := time.Now().Add(40 * time.Millisecond)
+	close(done)
+
+	completed, stopped := waitForTerminalDrain(deadline, done, stopCh)
+	if !completed || stopped {
+		t.Fatalf("future deadline with closed done: got (%t,%t), want (true,false)", completed, stopped)
+	}
+
+	time.Sleep(60 * time.Millisecond)
+	completed, stopped = waitForTerminalDrain(deadline, done, stopCh)
+	if completed || stopped {
+		t.Fatalf("expired deadline with closed done: got (%t,%t), want (false,false)", completed, stopped)
+	}
+
+	close(stopCh)
+	completed, stopped = waitForTerminalDrain(time.Now().Add(time.Second), make(chan struct{}), stopCh)
+	if completed || !stopped {
+		t.Fatalf("stopped channel: got (%t,%t), want (false,true)", completed, stopped)
 	}
 }
 

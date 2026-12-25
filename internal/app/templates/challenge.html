@@ -207,7 +207,7 @@
           terminalWrite('\r\n[ck-train] Timeout beim Verbinden. Bitte neu verbinden oder Browser-Konsole pruefen.\r\n');
           socket.close();
         }
-      }, 8000);
+      }, 12000);
 
       socket.addEventListener('open', () => {
         window.clearTimeout(connectTimeout);

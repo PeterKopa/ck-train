@@ -201,9 +201,9 @@ func TestLoadDirRejectsMissingTypeSpecificFields(t *testing.T) {
 `,
 			want: "message is required",
 		},
-    {
-      name: "resource exists whitespace message",
-      checkBlock: `
+		{
+			name: "resource exists whitespace message",
+			checkBlock: `
     - id: whitespace-message
       type: resource_exists
       message: "   "
@@ -212,8 +212,8 @@ func TestLoadDirRejectsMissingTypeSpecificFields(t *testing.T) {
         kind: Namespace
         name: default
 `,
-      want: "message is required",
-    },
+			want: "message is required",
+		},
 		{
 			name: "field equals missing field",
 			checkBlock: `
@@ -314,6 +314,72 @@ spec:
 			_, err := LoadDir(root)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("expected error containing %q, got %v", tt.want, err)
+			}
+		})
+	}
+}
+
+func TestLoadDirValidatesSchemaIdentityFields(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		apiVersion  string
+		kind        string
+		cluster     string
+		wantErrPart string
+		wantValid   bool
+	}{
+		{name: "supported values", apiVersion: "cktrain.dev/v1alpha1", kind: "Challenge", cluster: "kind", wantValid: true},
+		{name: "missing apiVersion", apiVersion: "", kind: "Challenge", cluster: "kind", wantErrPart: "apiVersion is required"},
+		{name: "unsupported apiVersion", apiVersion: "ck-train/v1alpha1", kind: "Challenge", cluster: "kind", wantErrPart: "apiVersion"},
+		{name: "missing kind", apiVersion: "cktrain.dev/v1alpha1", kind: "", cluster: "kind", wantErrPart: "kind is required"},
+		{name: "unsupported kind", apiVersion: "cktrain.dev/v1alpha1", kind: "Task", cluster: "kind", wantErrPart: "kind"},
+		{name: "missing spec.cluster", apiVersion: "cktrain.dev/v1alpha1", kind: "Challenge", cluster: "", wantErrPart: "spec.cluster is required"},
+		{name: "unsupported spec.cluster", apiVersion: "cktrain.dev/v1alpha1", kind: "Challenge", cluster: "minikube", wantErrPart: "spec.cluster"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			dir := filepath.Join(root, "identity")
+			if err := os.MkdirAll(filepath.Join(dir, "solution"), 0o750); err != nil {
+				t.Fatalf("mkdir challenge dir: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "solution", "solution.yaml"), []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: default\n"), 0o600); err != nil {
+				t.Fatalf("write solution: %v", err)
+			}
+
+			challengeYAML := "apiVersion: " + tc.apiVersion + "\n" +
+				"kind: " + tc.kind + "\n" +
+				"metadata:\n  id: identity\n  title: Identity\n" +
+				"spec:\n  cluster: " + tc.cluster + "\n" +
+				"  summary: summary\n  instructions: [step]\n" +
+				"  setup: {apply: []}\n  reset: {delete: []}\n  hints: []\n" +
+				"  solution:\n    file: solution/solution.yaml\n" +
+				"  checks:\n    - id: c1\n      type: resource_exists\n      message: msg\n" +
+				"      resource:\n        apiVersion: v1\n        kind: Namespace\n        name: default\n"
+			if err := os.WriteFile(filepath.Join(dir, "challenge.yaml"), []byte(challengeYAML), 0o600); err != nil {
+				t.Fatalf("write challenge yaml: %v", err)
+			}
+
+			registry, err := LoadDir(root)
+			if tc.wantValid {
+				if err != nil {
+					t.Fatalf("expected supported identity to pass, got %v", err)
+				}
+				if _, ok := registry.Get("identity"); !ok {
+					t.Fatal("expected challenge to be loaded")
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErrPart) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErrPart, err)
+			}
+			if !strings.Contains(err.Error(), "unsupported") && !strings.Contains(err.Error(), "required") {
+				t.Fatalf("expected field-specific validation error, got %v", err)
 			}
 		})
 	}
