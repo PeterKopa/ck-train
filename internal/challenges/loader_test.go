@@ -420,7 +420,7 @@ func TestLoadDirRejectsStrictYAMLDocuments(t *testing.T) {
 			dir := filepath.Join(root, "strict-yaml")
 			writeChallengeFixture(t, dir, "strict-yaml", "c1")
 			path := filepath.Join(dir, "challenge.yaml")
-			valid, err := os.ReadFile(path)
+			valid, err := os.ReadFile(path) //nolint:gosec // path is a test-controlled temp file.
 			if err != nil {
 				t.Fatalf("read challenge fixture: %v", err)
 			}
