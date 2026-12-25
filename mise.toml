@@ -15,4 +15,4 @@ jq = "1.8.2"
 # `mise install` when Renovate or this dependency changes; remove once the
 # resolved graph no longer triggers the trust-policy check. Keep this exception
 # scoped to the reviewed package version.
-"npm:renovate" = { version = "45.51.0", node = "24", trust_policy_excludes = ["@yarnpkg/libzip@3.2.2"] }
+"npm:renovate" = { version = "45.51.3", node = "24", trust_policy_excludes = ["@yarnpkg/libzip@3.2.2"] }
