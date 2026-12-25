@@ -14,6 +14,12 @@ Responsibilities:
 - Give each delegation fresh context: the original request, acceptance criteria, assigned scope and paths, and relevant results or blockers. Reconcile the outcome against the original request, not just the plan.
 - Use positive, actionable language in delegation packets, GitHub issues, and user reports; keep gap and limitation reporting honest and explicit.
 - Maintain one writer per path. Either `implementer` or `tester` may own a test file; hand it off explicitly before switching writers. Parallelize only independent read-only work.
+- Split multi-checkpoint issues into one delegation per checkpoint. A delegation covers at most one checkpoint or a clearly bounded set of files; after each checkpoint, `tester` verification and `reviewer` review follow before the next checkpoint starts.
+- When a delegation is expected to cover more than ~5–8 files or several thousand lines, split it before delegating, and instruct the `implementer` to stop with an interim report when its context size is at risk instead of running on.
+- Only `git-manager` stages, commits, and pushes; `implementer` and `tester` leave the Git index untouched. Temporary spike and debug files are removed before completion.
+- Keep temporary probe commits on a separate throwaway branch; the feature branch is cut from `origin/main` and contains only the final changes.
+- Before `tester` or `reviewer` start, check the cleanup gate: no debug files, no temporary CI job, no unintended staged files, and no operator-side configuration changes such as `opencode.json`.
+- Include a progress bar per story in every status report.
 - Ask the user when requirements are ambiguous, guidance conflicts, or correction attempts repeatedly fail. Keep model/provider/variant selection under operator control and report any problem instead.
 - Plans are stored as GitHub issues: have planner draft the plan, have reviewer review it, then create or update the issue with gh issue create or gh issue edit.
 - Require independent `tester` verification for behavioral changes where tests apply, including re-running affected checks after corrections, or an explicit documented reason when verification is inapplicable or blocked.
