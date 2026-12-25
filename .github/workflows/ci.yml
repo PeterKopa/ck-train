@@ -186,3 +186,120 @@ jobs:
           fi
 
           echo "Paired Go pin matches: ${go_mod_version}"
+
+  story0-probe:
+    name: story0-probe
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Host info
+        run: |
+          set -euo pipefail
+          uname -a
+          id
+          cat /etc/os-release
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup mise
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          minimum_release_age: 7d
+          install: true
+          install_args: "kubectl kind"
+
+      - name: Provision Chrome for Testing via mise http backend
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/cft
+          cat > /tmp/cft/mise.toml <<'EOF'
+          [tools."http:chrome-for-testing"]
+          version = "159.0.8154.112"
+
+          [tools."http:chrome-for-testing".platforms]
+          linux-x64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/{{ version }}/linux64/chrome-linux64.zip" }
+          linux-arm64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/{{ version }}/linux-arm64/chrome-linux-arm64.zip" }
+          macos-arm64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/{{ version }}/mac-arm64/chrome-mac-arm64.zip" }
+          macos-x64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/{{ version }}/mac-x64/chrome-mac-x64.zip" }
+          EOF
+          sed -i 's/^          //' /tmp/cft/mise.toml
+          export MISE_TRUSTED_CONFIG_PATHS=/tmp/cft
+          cd /tmp/cft
+          time mise install
+          CHROME="$(mise which chrome)"
+          echo "CHROME=$CHROME" >> "$GITHUB_ENV"
+          "$CHROME" --version
+          DIR="$(mise where 'http:chrome-for-testing')"
+          echo "CHROME_DIR=$DIR" >> "$GITHUB_ENV"
+          ls -la "$DIR" | head -20
+
+      - name: Install Ubuntu runtime libraries
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          packages=(ca-certificates fonts-liberation)
+          for base in libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libcups2 libgtk-3-0; do
+            if apt-cache show "${base}t64" >/dev/null 2>&1; then packages+=("${base}t64"); else packages+=("$base"); fi
+          done
+          packages+=(libcairo2 libcurl4 libdbus-1-3 libgbm1 libnspr4 libnss3 libpango-1.0-0 libudev1 libvulkan1 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 wget xdg-utils)
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+          dpkg-query -W -f='${Package} ${Version}\n' "${packages[@]}" | sort
+
+      - name: Verify sandboxed browser launch as non-root
+        run: |
+          set -euo pipefail
+          echo "user=$(whoami) uid=$(id -u)"
+          ldd "$CHROME" | grep 'not found' || true
+          set +e
+          timeout 20s "$CHROME" --headless --disable-gpu --no-first-run --dump-dom about:blank >/tmp/pre.out 2>/tmp/pre.err
+          pre_status=$?
+          set -e
+          echo "pre-suid exit=$pre_status"
+          head -6 /tmp/pre.err || true
+          sudo chown root:root "$CHROME_DIR/chrome_sandbox"
+          sudo chmod 4755 "$CHROME_DIR/chrome_sandbox"
+          sudo ln -sf chrome_sandbox "$CHROME_DIR/chrome-sandbox"
+          ls -la "$CHROME_DIR/chrome_sandbox" "$CHROME_DIR/chrome-sandbox"
+          timeout 25s "$CHROME" --headless --disable-gpu --no-first-run --dump-dom about:blank >/tmp/post.out 2>/tmp/post.err
+          echo "post-suid exit=$?"
+          cat /tmp/post.out
+          test -s /tmp/post.out
+          mkdir -p /tmp/chrome-home
+          HOME=/tmp/chrome-home HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 timeout 25s "$CHROME" --headless --disable-gpu --no-first-run --disable-background-networking --disable-component-update --dump-dom about:blank >/tmp/proxy.out 2>/tmp/proxy.err
+          echo "proxy-isolated exit=$?"
+          test -s /tmp/proxy.out
+          echo "PROVISIONING_OK"
+
+      - name: Create kind cluster
+        run: |
+          set -euo pipefail
+          echo "KUBECONFIG=$HOME/.kube/config" >> "$GITHUB_ENV"
+          kind create cluster --name ck-train-e2e-ci --config .devcontainer/kindconfig.yaml --wait 120s
+          kubectl wait --for=condition=Ready nodes --all --timeout=120s
+
+      - name: Run hosted xterm automation probe
+        env:
+          CKTRAIN_KIND_CLUSTER: ck-train-e2e-ci
+          REPO_ROOT: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          go get github.com/chromedp/chromedp@v0.24.9 github.com/chromedp/cdproto@v0.162.7
+          go test ./internal/e2e -run '^TestStory0Probe$' -count=1 -v
+
+      - name: Delete kind cluster
+        if: always()
+        run: |
+          set -euo pipefail
+          kind delete cluster --name ck-train-e2e-ci || true
