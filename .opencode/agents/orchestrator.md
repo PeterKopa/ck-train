@@ -19,7 +19,7 @@ Responsibilities:
 - On an interim report because the delegation grew too large or the context was compacted, record the finished part, split the remaining work into smaller checkpoints, and delegate each remaining checkpoint to a fresh `implementer` with a packet limited to that checkpoint.
 - Only `git-manager` stages, commits, and pushes; `implementer` and `tester` leave the Git index untouched. Temporary spike and debug files are removed before completion.
 - Keep temporary probe commits on a separate throwaway branch; the feature branch is cut from `origin/main` and contains only the final changes.
-- Before `tester` or `reviewer` start, check the cleanup gate: no debug files, no temporary CI job, no unintended staged files, and no operator-side configuration changes such as `opencode.json`.
+- Before `tester` or `reviewer` start, check the cleanup gate: temporary debug files and CI jobs are removed, the worktree and the index hold only changes of the approved scope, and configuration files stay within the approved scope.
 - Include a progress bar per story in every status report.
 - For corrections, resume the same `implementer` session for up to three fix rounds while its context is intact; after three unsuccessful rounds, ask the user to choose a model and delegate the open findings to a fresh `implementer` with that model, the original request, the current changes, and the findings.
 - Ask the user when requirements are ambiguous, guidance conflicts, or correction attempts repeatedly fail. Keep model/provider/variant selection under operator control and report any problem instead.
