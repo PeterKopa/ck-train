@@ -384,12 +384,17 @@ func TestTerminalSecurityKubectlWrapperAllowsOrdinaryCommandsAndCompletions(t *t
 		{"rollout watch boolean", []string{"rollout", "-w", "status", "deploy/web"}, true},
 		{"run with command", []string{"run", "nginx", "--image=nginx", "--command", "--", "sleep", "60"}, true},
 		{"run with rm and command", []string{"run", "--rm", "-it", "nginx", "--image=nginx", "--command", "--", "sleep", "60"}, true},
+		{"show-labels before namespace", []string{"get", "pods", "--show-labels", "-n", "exam-basic"}, true},
+		{"show-labels after namespace", []string{"get", "pods", "-n", "exam-basic", "--show-labels"}, true},
+		{"no-headers before output", []string{"get", "pods", "--no-headers", "-o", "wide"}, true},
+		{"no-headers after output", []string{"get", "pods", "-o", "wide", "--no-headers"}, true},
 		{"describe with container", []string{"describe", "pod", "web", "-c", "app"}, true},
 		{"config current-context", []string{"config", "current-context"}, true},
 		{"config get-contexts", []string{"config", "get-contexts"}, true},
 		{"config get-clusters", []string{"config", "get-clusters"}, true},
 		{"config get-users", []string{"config", "get-users"}, true},
 		{"config view", []string{"config", "view"}, true},
+		{"config view raw", []string{"config", "view", "--raw"}, true},
 		{"completion", []string{"__complete", "get", "po"}, false},
 		{"completion no descriptions", []string{"__completeNoDesc", "get", "po"}, false},
 	}
@@ -421,6 +426,71 @@ func TestTerminalSecurityKubectlWrapperAllowsOrdinaryCommandsAndCompletions(t *t
 				t.Fatalf("completion must not prepend --kubeconfig or inherit ambient config: %v", lines)
 			}
 		})
+	}
+}
+
+func TestTerminalSecurityKubectlWrapperGetLongAndShorthandFlags(t *testing.T) {
+	approved := "/approved/training-kubeconfig"
+	fakeKubectl, record := writeRecordingFakeKubectl(t)
+	wrapper := filepath.Join(t.TempDir(), "kubectl")
+	if err := writeKubectlWrapper(wrapper, fakeKubectl, approved); err != nil {
+		t.Fatalf("writeKubectlWrapper failed: %v", err)
+	}
+
+	getBooleanFlags := []string{
+		"all-namespaces", "allow-missing-template-keys", "ignore-not-found", "no-headers",
+		"output-watch-events", "recursive", "server-print", "show-kind", "show-labels",
+		"show-managed-fields", "watch", "watch-only",
+	}
+	var allowed [][]string
+	for _, flag := range getBooleanFlags {
+		allowed = append(allowed, []string{"get", "pods", "--" + flag, "-n", "exam-basic"})
+	}
+	for _, flag := range []string{"all-namespaces", "show-labels", "no-headers", "watch-only"} {
+		allowed = append(allowed, []string{"get", "pods", "-n", "exam-basic", "--" + flag})
+	}
+	allowed = append(allowed,
+		[]string{"get", "pods", "--chunk-size", "500", "-n", "exam-basic"},
+		[]string{"get", "pods", "--label-columns", "app", "-n", "exam-basic"},
+		[]string{"get", "--raw", "/api/v1/pods"},
+		[]string{"get", "pods", "--chunk-size", "500", "-o", "wide"},
+		[]string{"get", "pods", "--label-columns", "app", "--show-labels"},
+		[]string{"get", "pods", "-A"},
+		[]string{"get", "pods", "-R", "-f", "dir"},
+		[]string{"get", "pods", "-w"},
+		[]string{"get", "pods", "-L", "app"},
+		[]string{"get", "pods", "-A", "-o", "wide"},
+	)
+
+	for _, args := range allowed {
+		if err := os.Remove(record); err != nil && !os.IsNotExist(err) {
+			t.Fatalf("remove record: %v", err)
+		}
+		out, err := runKubectlWrapper(t, wrapper, record, args...)
+		if err != nil {
+			t.Fatalf("expected allowed get flags %v, got err=%v out=%q", args, err, out)
+		}
+		content, readErr := os.ReadFile(record) //nolint:gosec // test-controlled record path in temp dir.
+		if readErr != nil {
+			t.Fatalf("fake kubectl was not invoked for %v: %v", args, readErr)
+		}
+		want := append([]string{"--kubeconfig", approved}, args...)
+		want = append(want, "KUBECONFIG="+approved, "KUBERNETES_MASTER=UNSET", "KUBERC=off", "KUBECTL_KUBERC=false")
+		if got := strings.Split(strings.TrimSuffix(string(content), "\n"), "\n"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Fatalf("unexpected invocation for %v:\ngot:\n%v\nwant:\n%v", args, got, want)
+		}
+	}
+
+	if err := os.Remove(record); err != nil && !os.IsNotExist(err) {
+		t.Fatalf("remove record: %v", err)
+	}
+	rejected := []string{"get", "pods", "--unknown-option", "-n", "exam-basic"}
+	out, err := runKubectlWrapper(t, wrapper, record, rejected...)
+	if err == nil || !strings.Contains(out, "Mehrdeutige Option") {
+		t.Fatalf("expected ambiguous option rejection for %v, got err=%v out=%q", rejected, err, out)
+	}
+	if _, statErr := os.Stat(record); !os.IsNotExist(statErr) {
+		t.Fatalf("fake kubectl invoked for ambiguous option %v", rejected)
 	}
 }
 
@@ -497,6 +567,13 @@ func TestTerminalSecurityKubectlWrapperParserNormalizationAndAmbiguity(t *testin
 		{"get unknown shorthand", []string{"get", "-Z", "--", "--kubeconfig=/evil"}, "Mehrdeutige Option"},
 		{"completion unknown shorthand", []string{"__complete", "get", "-Z", "--", "--kubeconfig=/evil"}, "Mehrdeutige Option"},
 		{"attach -f ambiguous", []string{"attach", "-f", "web"}, "Mehrdeutige Option"},
+		{"get --raw consumes boundary then protected flag", []string{"get", "--raw", "--", "--kubeconfig=/evil"}, "nicht erlaubt"},
+		{"get --raw consumes value then protected flag", []string{"get", "--raw", "/api/v1/pods", "--kubeconfig=/evil"}, "nicht erlaubt"},
+		{"config view --raw boolean does not skip protected flag", []string{"config", "view", "--raw", "--kubeconfig=/evil"}, "nicht erlaubt"},
+		{"config view --raw boolean does not skip protected shorthand", []string{"config", "view", "--raw", "-shttps://evil"}, "nicht erlaubt"},
+		{"completion config view --raw protected flag", []string{"__complete", "config", "view", "--raw", "--kubeconfig=/evil"}, "nicht erlaubt"},
+		{"config view --raw unknown option ambiguity", []string{"config", "view", "--raw", "--unknown-value", "--", "--kubeconfig=/evil"}, "Mehrdeutige Option"},
+		{"--raw before command", []string{"--raw", "/api/v1/pods", "get"}, "nicht erlaubt"},
 		{"completion grouped shorthand -is", []string{"__complete", "exec", "-is"}, "nicht erlaubt"},
 		{"completion grouped shorthand -hs", []string{"__completeNoDesc", "-hs", "get"}, "nicht erlaubt"},
 		{"proxy-url long flag", []string{"--proxy-url", "https://evil.invalid", "get", "pods"}, "nicht erlaubt"},

@@ -1049,6 +1049,7 @@ scan_shorthand_group() {
 
 flag_arity() {
 	local arg="$1"
+	local command="${2:-}"
 	local raw="$arg"
 	local has_eq=0
 	if [[ "$raw" == *=* ]]; then
@@ -1073,7 +1074,15 @@ flag_arity() {
 			echo unknown
 			return 0
 			;;
-		as|as-group|as-uid|as-user-extra|azure-container-registry-config|cache-dir|certificate-authority|client-certificate|client-key|cloud-provider-gce-l7lb-src-cidrs|cloud-provider-gce-lb-src-cidrs|cluster|context|container|default-not-ready-toleration-seconds|default-unreachable-toleration-seconds|field-manager|field-selector|filename|kubeconfig|kuberc|kustomize|log-backtrace-at|log-dir|log-file|log-file-max-size|log-flush-frequency|namespace|output|password|profile|profile-output|proxy-url|request-timeout|selector|server|sort-by|stderrthreshold|subresource|template|tls-server-name|token|user|username|v|vmodule)
+		raw)
+			if [[ "$command" == "config" ]]; then
+				echo novalue
+				return 0
+			fi
+			if [[ -z "$command" ]]; then
+				echo unknown
+				return 0
+			fi
 			if [[ $has_eq -eq 1 ]]; then
 				echo novalue
 			else
@@ -1081,7 +1090,15 @@ flag_arity() {
 			fi
 			return 0
 			;;
-		add-dir-header|alsologtostderr|command|disable-compression|help|insecure-skip-tls-verify|logtostderr|match-server-version|one-output|rm|skip-headers|skip-log-headers|version|warnings-as-errors)
+		as|as-group|as-uid|as-user-extra|azure-container-registry-config|cache-dir|certificate-authority|chunk-size|client-certificate|client-key|cloud-provider-gce-l7lb-src-cidrs|cloud-provider-gce-lb-src-cidrs|cluster|context|container|default-not-ready-toleration-seconds|default-unreachable-toleration-seconds|field-manager|field-selector|filename|kubeconfig|kuberc|kustomize|label-columns|log-backtrace-at|log-dir|log-file|log-file-max-size|log-flush-frequency|namespace|output|password|profile|profile-output|proxy-url|request-timeout|selector|server|sort-by|stderrthreshold|subresource|template|tls-server-name|token|user|username|v|vmodule)
+			if [[ $has_eq -eq 1 ]]; then
+				echo novalue
+			else
+				echo value
+			fi
+			return 0
+			;;
+		add-dir-header|all-namespaces|allow-missing-template-keys|alsologtostderr|command|disable-compression|help|ignore-not-found|insecure-skip-tls-verify|logtostderr|match-server-version|no-headers|one-output|output-watch-events|recursive|rm|server-print|show-kind|show-labels|show-managed-fields|skip-headers|skip-log-headers|version|warnings-as-errors|watch|watch-only)
 			echo novalue
 			return 0
 			;;
@@ -1142,7 +1159,7 @@ for arg in "$@"; do
 		continue
 	fi
 	if [[ $end_of_flags -eq 0 && "$arg" == -* ]]; then
-		arity="$(flag_arity "$arg")"
+		arity="$(flag_arity "$arg" "$command")"
 		case "$arity" in
 			value)
 				skip_next=1
@@ -1200,7 +1217,7 @@ while [[ $scan_index -lt $scan_count ]]; do
 				reject "Konfigurations-, Kontext-, Endpunkt-, TLS- und Credential-Overrides sind nicht erlaubt"
 			fi
 			if [[ "$arg" != *=* ]]; then
-				scan_arity="$(flag_arity "$arg")"
+				scan_arity="$(flag_arity "$arg" "$scan_command")"
 				case "$scan_arity" in
 					value)
 						scan_skip_next=1
