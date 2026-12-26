@@ -78,6 +78,14 @@ jobs:
             --wait 120s
           kubectl --kubeconfig "${KUBECONFIG}" wait --for=condition=Ready nodes --all --timeout=120s
 
+      - name: Inject test-only failing Trivy scanner
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/scan-probe-bin"
+          printf '%s\n' '#!/usr/bin/env bash' 'echo "FAKE TRIVY HIGH finding (test-only scan rejection probe)" >&2' 'exit 1' > "${RUNNER_TEMP}/scan-probe-bin/trivy"
+          chmod 0755 "${RUNNER_TEMP}/scan-probe-bin/trivy"
+          printf '%s\n' "${RUNNER_TEMP}/scan-probe-bin" >> "${GITHUB_PATH}"
+
       - name: Run E2E suite
         env:
           KUBECONFIG: ${{ runner.temp }}/kubeconfig
