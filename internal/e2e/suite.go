@@ -1770,7 +1770,7 @@ func runScheduledCases(ctx context.Context, opts Options, deps suiteDeps, target
 		results[done.state.index] = done.report
 		unfinished--
 	}
-	return results, nil
+	return results, ctx.Err()
 }
 
 func createCaptureStagingParent(parent string) (string, error) {

@@ -455,9 +455,9 @@ func runExternalCommand(ctx context.Context, name string, args ...string) (strin
 		exitCode := -1
 		var exitErr *exec.ExitError
 		switch {
-		case errors.Is(err, context.DeadlineExceeded):
+		case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 			category = "timeout"
-		case errors.Is(err, context.Canceled):
+		case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, context.Canceled):
 			category = "canceled"
 		case errors.As(err, &exitErr):
 			exitCode = exitErr.ExitCode()

@@ -472,7 +472,16 @@ verifies the prerequisites, creates one job-owned cluster, and runs
 `make test-e2e` in reuse-only mode with explicit concurrency `1`/`1`. The job's
 `make test-e2e` invocation builds, validates, and scans the derived container
 browser image before launching a browser or Example; a blocked scan leaves the
-job red without launching the browser or Examples. The job stages and uploads
+job red without launching the browser or Examples. Every job step has an
+explicit `timeout-minutes` bound within the 30-minute job timeout (checkout 1,
+Go setup 2, mise setup 2, prerequisite verification 1, cluster creation 6,
+`make test-e2e` 12, artifact staging 1, artifact upload 2, and cluster deletion
+2), reserving nominal time for setup actions, the suite, artifact
+staging/upload, and teardown; runner overhead and cancellation handling mean
+this is a reserved budget rather than an absolute guarantee. The staging step writes the NUL-delimited artifact
+path list to a temporary file under `RUNNER_TEMP` outside the upload tree
+(removed on exit), fails the step when `find` fails, and copies only regular
+allowlisted files while rejecting symlinks. The job stages and uploads
 allowlisted artifacts when present before deleting only its job-owned cluster in
 a final `if: always()` step; teardown is attempted even after failures. The
 `arbitre`, `lint`, `test`, `govulncheck`, and `renovate-config` jobs remain
@@ -616,8 +625,16 @@ Kubernetes target; the shipped paired feature exercises this path and a blocked
 scan exits before browser launch and Example execution while teardown still
 attempts to remove the job-owned cluster. Default-channel CLI-only suites skip
 browser prerequisites and provisioning after feature discovery/validation. The
-job stages and uploads allowlisted
-artifacts before a final `if: always()` delete step; the upload step uses
+job stages and uploads allowlisted artifacts before a final `if: always()`
+delete step. Every step has an explicit `timeout-minutes` bound within the
+30-minute job timeout, reserving nominal time for setup actions, artifact
+staging/upload, and the final cluster deletion; runner overhead and
+cancellation handling make this a reserved budget rather than an absolute
+guarantee. The staging step writes the
+`find -P` NUL-delimited path list to a temporary file under `RUNNER_TEMP`
+outside the upload tree (removed on exit) so a `find` failure fails the step
+under `set -e`, then copies only regular allowlisted files into the private
+staging directory while rejecting symlinks; the upload step uses
 `if-no-files-found: ignore` and cannot skip teardown. The delete step logs its
 attempt, validates the exact job-owned cluster name, attempts
 `kind delete cluster --name "${CKTRAIN_KIND_CLUSTER}"` directly, and then
@@ -648,8 +665,11 @@ Published artifacts are limited to generated allowlisted names:
 dumps, and unrestricted traces are excluded; failed Examples keep sanitized
 diagnostics and retain their Kubernetes namespaces for inspection, and
 capture-with-sentinel tests verify rejection of sensitive content. The hosted
-CI staging step copies only regular allowlisted files into a clean upload
-directory and rejects symlinks before uploading the artifact for 7 days.
+CI staging step writes the NUL-delimited artifact path list to a temporary file
+under `RUNNER_TEMP` outside the upload tree (removed on exit), fails the step if
+`find` traversal fails, and copies only regular allowlisted files into a clean
+upload directory while rejecting symlinks before uploading the artifact for 7
+days.
 Useful debugging settings are `E2E_SCREENSHOTS=always E2E_VIDEO=always`, an
 explicit writable `E2E_ARTIFACT_DIR`, and `CKTRAIN_E2E_BROWSER_IMAGE` set to a
 validated local destination tag when a non-default local build tag is needed.

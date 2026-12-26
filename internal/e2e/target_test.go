@@ -551,3 +551,50 @@ func TestParseKindNodeImage(t *testing.T) {
 		})
 	}
 }
+
+func TestRunExternalCommandCategories(t *testing.T) {
+	t.Run("deadline classifies killed child as timeout", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+		defer cancel()
+		_, err := runExternalCommand(ctx, "sleep", "5")
+		var cmdErr *targetCommandError
+		if !errors.As(err, &cmdErr) {
+			t.Fatalf("expected targetCommandError, got %T: %v", err, err)
+		}
+		if cmdErr.Category != "timeout" {
+			t.Fatalf("category=%q want timeout (err=%v)", cmdErr.Category, err)
+		}
+	})
+	t.Run("canceled context classifies as canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			time.Sleep(80 * time.Millisecond)
+			cancel()
+		}()
+		_, err := runExternalCommand(ctx, "sleep", "5")
+		var cmdErr *targetCommandError
+		if !errors.As(err, &cmdErr) {
+			t.Fatalf("expected targetCommandError, got %T: %v", err, err)
+		}
+		if cmdErr.Category != "canceled" {
+			t.Fatalf("category=%q want canceled (err=%v)", cmdErr.Category, err)
+		}
+	})
+	t.Run("nonzero exit preserves command_failed and exit code", func(t *testing.T) {
+		_, err := runExternalCommand(context.Background(), "sh", "-c", "echo SENTINEL_STDERR >&2; exit 7")
+		var cmdErr *targetCommandError
+		if !errors.As(err, &cmdErr) {
+			t.Fatalf("expected targetCommandError, got %T: %v", err, err)
+		}
+		if cmdErr.Category != "command_failed" {
+			t.Fatalf("category=%q want command_failed (err=%v)", cmdErr.Category, err)
+		}
+		if cmdErr.ExitCode != 7 {
+			t.Fatalf("exit code=%d want 7", cmdErr.ExitCode)
+		}
+		if !cmdErr.StderrPresent {
+			t.Fatalf("stderr presence not recorded: %+v", cmdErr)
+		}
+	})
+}

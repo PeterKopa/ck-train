@@ -27,17 +27,20 @@ jobs:
       CKTRAIN_KIND_CLUSTER: ck-train-e2e-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Checkout
+        timeout-minutes: 1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Setup Go
+        timeout-minutes: 2
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Setup mise
+        timeout-minutes: 2
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           minimum_release_age: 7d
@@ -45,6 +48,7 @@ jobs:
           install_args: "kubectl kind vim aqua:aquasecurity/trivy"
 
       - name: Verify E2E prerequisites
+        timeout-minutes: 1
         run: |
           set -euo pipefail
           trivy --version
@@ -53,6 +57,7 @@ jobs:
           command -v vim
 
       - name: Create job-owned kind cluster
+        timeout-minutes: 6
         env:
           KUBECONFIG: ${{ runner.temp }}/kubeconfig
         run: |
@@ -79,6 +84,7 @@ jobs:
           kubectl --kubeconfig "${KUBECONFIG}" wait --for=condition=Ready nodes --all --timeout=120s
 
       - name: Run E2E suite
+        timeout-minutes: 12
         env:
           KUBECONFIG: ${{ runner.temp }}/kubeconfig
           E2E_ARTIFACT_DIR: ${{ runner.temp }}/e2e-artifacts
@@ -91,6 +97,7 @@ jobs:
 
       - name: Stage allowlisted E2E artifacts
         if: always()
+        timeout-minutes: 1
         env:
           E2E_ARTIFACT_DIR: ${{ runner.temp }}/e2e-artifacts
         run: |
@@ -101,7 +108,8 @@ jobs:
           rm -rf "${upload_dir}" "${staging_dir}"
           mkdir -p "${staging_dir}"
           chmod 700 "${staging_dir}"
-          trap 'rm -rf "${staging_dir}"' EXIT
+          list_file="$(mktemp "${RUNNER_TEMP}/e2e-artifact-list.XXXXXX")"
+          trap 'rm -rf "${staging_dir}"; rm -f "${list_file}"' EXIT
           if [ -L "${artifact_dir}" ]; then
             echo "Refusing symlinked E2E artifact directory" >&2
             exit 1
@@ -111,6 +119,7 @@ jobs:
             exit 1
           fi
           if [ -d "${artifact_dir}" ]; then
+            find -P "${artifact_dir}" -mindepth 1 -print0 > "${list_file}"
             while IFS= read -r -d '' path; do
               relative="${path#"${artifact_dir}/"}"
               if [ -L "${path}" ]; then
@@ -129,12 +138,13 @@ jobs:
               mkdir -p "${staging_dir}/$(dirname "${relative}")"
               cp -- "${path}" "${staging_dir}/${relative}"
               chmod 600 "${staging_dir}/${relative}"
-            done < <(find -P "${artifact_dir}" -mindepth 1 -print0)
+            done < "${list_file}"
           fi
           mv "${staging_dir}" "${upload_dir}"
 
       - name: Upload E2E artifacts
         if: always()
+        timeout-minutes: 2
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-artifacts-${{ github.run_id }}-${{ github.run_attempt }}
@@ -144,6 +154,7 @@ jobs:
 
       - name: Delete job-owned kind cluster
         if: always()
+        timeout-minutes: 2
         env:
           KUBECONFIG: ${{ runner.temp }}/kubeconfig
         run: |

@@ -2489,3 +2489,118 @@ func TestNormalizeSuiteOptionsValidation(t *testing.T) {
 		}
 	}
 }
+
+type cancelOnDeleteNamespaceClient struct {
+	namespaceClient
+	cancel  context.CancelFunc
+	deletes int
+}
+
+func (c *cancelOnDeleteNamespaceClient) Delete(ctx context.Context, name string, opts metav1.DeleteOptions) error {
+	c.deletes++
+	c.cancel()
+	return c.namespaceClient.Delete(ctx, name, opts)
+}
+
+func suiteCancelDuringCleanupFixture(t *testing.T) (context.Context, Options, suiteDeps, *scriptedNamespaceBackend, *cancelOnDeleteNamespaceClient) {
+	t.Helper()
+	repo := repoRootForTest(t)
+	checks := loadChecksForSuiteTest(t, filepath.Join(repo, "challenges"), "basic-workload")
+	rec := newSuiteRecorder(map[string][]challenges.Check{"basic-workload": checks}, map[string][]string{"basic-workload": {"namespace-exists"}})
+	backend := newScriptedNamespaceBackend(rec)
+	featuresDir := writeFeatureTree(t, map[string]string{
+		"cancel/cleanup.feature": `Feature: Parent cancellation during final cleanup
+
+  Scenario Outline: Cleanup completes independently of the parent context through <channel>
+    Given I started challenge "basic-workload" through "<channel>"
+    Then only these checks pass after Start:
+      | check ID         |
+      | namespace-exists |
+
+    Examples:
+      | channel |
+      | CLI     |
+`,
+	})
+	opts := repoSuiteOptions(t, "cancel1")
+	opts.FeaturesDir = featuresDir
+	deps := suiteTestDeps(t, rec, backend, newMemoryEnv(nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	wrapper := &cancelOnDeleteNamespaceClient{namespaceClient: backend, cancel: cancel}
+	deps.namespaceClientFactory = func(*suiteTarget) (namespaceClient, error) {
+		backend.rec = rec
+		return wrapper, nil
+	}
+	return ctx, opts, deps, backend, wrapper
+}
+
+func TestSuiteParentCancelDuringFinalCleanupPropagatesError(t *testing.T) {
+	ctx, opts, deps, backend, wrapper := suiteCancelDuringCleanupFixture(t)
+	report, err := runSuite(ctx, opts, deps)
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatalf("parent context was not canceled during cleanup: %v", ctx.Err())
+	}
+	if wrapper.deletes != 1 {
+		t.Fatalf("namespace cleanup calls=%d want 1", wrapper.deletes)
+	}
+	if err == nil {
+		t.Fatal("runSuite swallowed parent cancellation during final example cleanup")
+	}
+	if report.Passed {
+		t.Fatal("canceled suite must not be reported as passed")
+	}
+	if len(report.Examples) != 1 || !report.Examples[0].Passed {
+		t.Fatalf("final example should pass independently of parent cancellation: %+v", report.Examples)
+	}
+	example := report.Examples[0]
+	if example.DeletionState != namespaceDeletionConfirmed || !example.DeletionAccepted {
+		t.Fatalf("independent namespace cleanup did not confirm absence: %+v", example)
+	}
+	if backend.Exists(example.Namespace) {
+		t.Fatalf("namespace %q still exists after independent cleanup", example.Namespace)
+	}
+	hasRunFailure := false
+	for _, message := range report.Errors {
+		if message == "suite_run_failed" {
+			hasRunFailure = true
+		}
+	}
+	if !hasRunFailure {
+		t.Fatalf("report missing suite_run_failed error: %v", report.Errors)
+	}
+}
+
+func TestRunScheduledCasesParentCancelDuringFinalCleanupReturnsCanceled(t *testing.T) {
+	ctx, opts, deps, backend, wrapper := suiteCancelDuringCleanupFixture(t)
+	normalized, err := normalizeSuiteOptions(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps = deps.withDefaults(normalized)
+	cases, err := preflightSuite(normalized, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := deps.openTarget(ctx, targetOptions{RepoRoot: normalized.RepoRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nsClient, err := deps.namespaceClientFactory(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := runScheduledCases(ctx, normalized, deps, target, nsClient, nil, cases)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("runScheduledCases error=%v want context.Canceled", err)
+	}
+	if wrapper.deletes != 1 {
+		t.Fatalf("namespace cleanup calls=%d want 1", wrapper.deletes)
+	}
+	if len(results) != 1 || !results[0].Passed || results[0].DeletionState != namespaceDeletionConfirmed {
+		t.Fatalf("final example cleanup did not complete independently: %+v", results)
+	}
+	if backend.Exists(results[0].Namespace) {
+		t.Fatalf("namespace %q still exists after independent cleanup", results[0].Namespace)
+	}
+}
