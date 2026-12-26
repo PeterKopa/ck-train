@@ -140,6 +140,97 @@ func TestMakefileValidatesKindClusterNamesBeforeInvokingKindOrTilt(t *testing.T)
 	}
 }
 
+func TestMakefileTestE2EUsesSingleGoGateEntryPoint(t *testing.T) {
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skipf("skipping Makefile test because make is not installed: %v", err)
+	}
+	absMakefile := mustAbs(t, filepath.Join("..", "..", "Makefile"))
+	binDir := t.TempDir()
+	goRecord := filepath.Join(binDir, "go-calls")
+	goStub := `#!/bin/bash
+printf 'args=%s\n' "$*" >> "$GO_STUB_RECORD"
+printf 'kind=%s\n' "${CKTRAIN_KIND_CLUSTER-UNSET}" >> "$GO_STUB_RECORD"
+printf 'imageID=%s\n' "${CKTRAIN_E2E_BROWSER_IMAGE_ID-UNSET}" >> "$GO_STUB_RECORD"
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(binDir, "go"), []byte(goStub), 0o700); err != nil { //nolint:gosec // test stub must be executable.
+		t.Fatalf("write go stub: %v", err)
+	}
+	workDir := filepath.Join(t.TempDir(), "trainer-lab")
+	if err := os.MkdirAll(workDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	runMake := func(extraEnv []string, args ...string) (string, error) {
+		_ = os.Remove(goRecord)
+		cmd := exec.Command("make", append([]string{"-f", absMakefile}, args...)...) //nolint:gosec // make is resolved from PATH; Makefile path and args are controlled by the test.
+		cmd.Dir = workDir
+		cmd.Env = append(append(os.Environ(),
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"GO_STUB_RECORD="+goRecord,
+			"KIND_CLUSTER_NAME=",
+			"CKTRAIN_KIND_CLUSTER=",
+			"CKTRAIN_E2E_BROWSER_IMAGE_ID=",
+		), extraEnv...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	out, err := runMake([]string{"CKTRAIN_E2E_BROWSER_IMAGE_ID=sha256:" + strings.Repeat("a", 64)}, "test-e2e")
+	if err != nil {
+		t.Fatalf("make test-e2e failed: %v\n%s", err, out)
+	}
+	content, err := os.ReadFile(goRecord) //nolint:gosec // test-controlled stub record path.
+	if err != nil {
+		t.Fatalf("read go stub record: %v", err)
+	}
+	recordText := string(content)
+	for _, wanted := range []string{
+		"args=mod download",
+		"args=run ./internal/e2e\n",
+		"kind=trainer-lab-kind",
+		"imageID=sha256:" + strings.Repeat("a", 64),
+	} {
+		if !strings.Contains(recordText, wanted) {
+			t.Fatalf("make test-e2e go invocation missing %q:\n%s", wanted, recordText)
+		}
+	}
+	for _, forbidden := range []string{"--browser-build", "--browser-scan"} {
+		if strings.Contains(recordText, forbidden) {
+			t.Fatalf("make test-e2e split the gate into %q invocations:\n%s", forbidden, recordText)
+		}
+	}
+	if strings.Count(recordText, "args=run ") != 1 {
+		t.Fatalf("make test-e2e did not invoke one Go entry path:\n%s", recordText)
+	}
+
+	for _, tc := range []struct {
+		target string
+		want   string
+	}{
+		{"e2e-browser-build", "args=run ./internal/e2e --browser-build"},
+		{"e2e-browser-scan", "args=run ./internal/e2e --browser-scan"},
+	} {
+		out, err := runMake(nil, tc.target)
+		if err != nil {
+			t.Fatalf("make %s failed: %v\n%s", tc.target, err, out)
+		}
+		content, err := os.ReadFile(goRecord) //nolint:gosec // test-controlled stub record path.
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(content), tc.want) {
+			t.Fatalf("make %s go invocation missing %q:\n%s", tc.target, tc.want, content)
+		}
+	}
+
+	out, err = runMake([]string{"KIND_CLUSTER_NAME=bad cluster"}, "test-e2e")
+	if err == nil || !strings.Contains(out, "invalid kind cluster name") {
+		t.Fatalf("make test-e2e accepted invalid cluster name: err=%v output=%s", err, out)
+	}
+	if _, statErr := os.Stat(goRecord); !os.IsNotExist(statErr) {
+		t.Fatalf("invalid make test-e2e setup invoked go: %s", out)
+	}
+}
+
 func mustAbs(t *testing.T, path string) string {
 	t.Helper()
 	abs, err := filepath.Abs(path)

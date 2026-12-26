@@ -10,6 +10,7 @@ helm = "4.3.3"
 vim = "9.2.1448"
 jq = "1.8.2"
 "github:jdx/arbitre" = "3.1.0"
+"aqua:aquasecurity/trivy" = "0.77.0"
 # Reviewed aube trust-policy exemption: the exact @yarnpkg/libzip@3.2.2 release
 # has weaker trust evidence than an earlier release. Re-check with a clean
 # `mise install` when Renovate or this dependency changes; remove once the

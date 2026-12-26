@@ -30,7 +30,7 @@ type channelEnv struct {
 	Namespace            string
 	KubeconfigPath       string
 	KubectlPath          string
-	BrowserPath          string
+	Browser              sharedBrowser
 	RuntimeDir           string
 	CaptureStagingParent string
 	ArtifactDir          string

@@ -92,6 +92,9 @@ func BuildRecoveryReport(report Report) RecoveryReport {
 		if example.Passed && example.DeletionState == namespaceDeletionConfirmed && example.DeletionAccepted {
 			continue
 		}
+		if example.Passed && example.DeletionState == namespaceDeletionAlreadyAbsent {
+			continue
+		}
 		namespace := safeRecoveryIdentifier(example.Namespace)
 		uid := safeRecoveryIdentifier(example.NamespaceUID)
 		entry := RecoveryExample{
