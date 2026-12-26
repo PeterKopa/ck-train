@@ -1527,6 +1527,68 @@ func TestBrowserStartLaunchesHardenedOwnedImmutableContainer(t *testing.T) {
 	}
 }
 
+func TestBrowserStartDockerRunUsesStartupBudget(t *testing.T) {
+	t.Run("docker run longer than perRequest succeeds within startup timeout", func(t *testing.T) {
+		manager, fake, _ := newBrowserStartFixture(t, func(manager *browserManager, _ *browserStartFake) {
+			manager.timeouts.perRequest = 30 * time.Millisecond
+			manager.timeouts.startup = 500 * time.Millisecond
+		})
+		base := manager.ops.runCommand
+		runHadStartupBudget := false
+		manager.ops.runCommand = func(ctx context.Context, command browserCommand) browserCommandResult {
+			if command.Name == "docker" && len(command.Args) > 0 && command.Args[0] == "run" {
+				if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) > 2*manager.timeouts.perRequest {
+					runHadStartupBudget = true
+				}
+				select {
+				case <-time.After(3 * manager.timeouts.perRequest):
+				case <-ctx.Done():
+					return browserCommandResult{TimedOut: true, ExitCode: -1}
+				}
+			}
+			return base(ctx, command)
+		}
+		shared, err := manager.Start(context.Background(), testBrowserPrepared())
+		if err != nil {
+			t.Fatalf("Start failed for docker run within startup budget: %v", err)
+		}
+		if !runHadStartupBudget {
+			t.Fatal("docker run was not bounded by the startup timeout budget")
+		}
+		if err := shared.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if !fake.removed {
+			t.Fatal("owned container was not removed after close")
+		}
+	})
+
+	t.Run("docker run exceeding startup timeout fails and cleans up", func(t *testing.T) {
+		manager, fake, _ := newBrowserStartFixture(t, func(manager *browserManager, _ *browserStartFake) {
+			manager.timeouts.perRequest = 100 * time.Millisecond
+			manager.timeouts.startup = 25 * time.Millisecond
+		})
+		base := manager.ops.runCommand
+		manager.ops.runCommand = func(ctx context.Context, command browserCommand) browserCommandResult {
+			if command.Name == "docker" && len(command.Args) > 0 && command.Args[0] == "run" {
+				<-ctx.Done()
+				return browserCommandResult{TimedOut: true, ExitCode: -1}
+			}
+			return base(ctx, command)
+		}
+		shared, err := manager.Start(context.Background(), testBrowserPrepared())
+		if shared != nil || err == nil || !strings.Contains(err.Error(), "browser container start timed out") {
+			t.Fatalf("Start timeout shared=%v err=%v", shared, err)
+		}
+		if !fake.removed {
+			t.Fatal("owned container was not cleaned up after startup timeout")
+		}
+		if strings.Contains(err.Error(), "cleanup unconfirmed") {
+			t.Fatalf("startup timeout cleanup was unconfirmed: %v", err)
+		}
+	})
+}
+
 func TestBrowserStartProxyInjectionSentinelIsNeutralized(t *testing.T) {
 	t.Run("explicit empty proxy env prevents config injection", func(t *testing.T) {
 		manager, fake, _ := newBrowserStartFixture(t, func(_ *browserManager, fake *browserStartFake) {

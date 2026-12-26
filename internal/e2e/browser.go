@@ -1381,7 +1381,7 @@ func (m *browserManager) startSession(ctx context.Context, prepared *preparedBro
 	startupCtx, cancelStartup := context.WithTimeout(ctx, m.timeouts.startup)
 	defer cancelStartup()
 
-	runResult := m.runDockerRequest(startupCtx, m.dockerRunArgs(name, prepared.ID)...)
+	runResult := m.runDocker(startupCtx, m.timeouts.startup, m.dockerRunArgs(name, prepared.ID)...)
 	if runResult.TimedOut {
 		cleanupErr := m.cleanupOwnedContainer("", name, prepared.ID)
 		release()
