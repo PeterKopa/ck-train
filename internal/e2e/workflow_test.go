@@ -33,7 +33,7 @@ type e2eWorkflowStep struct {
 func loadE2EWorkflowJobForTest(t *testing.T) e2eWorkflowJob {
 	t.Helper()
 	path := filepath.Join(repoRootForTest(t), ".github", "workflows", "e2e.yml")
-	content, err := os.ReadFile(path)
+	content, err := os.ReadFile(path) //nolint:gosec // path is a repository workflow fixture in test.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func runE2EStagingScriptForTest(t *testing.T, script string, env []string) (stri
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-c", script)
+	cmd := exec.CommandContext(ctx, "bash", "-c", script) //nolint:gosec // script comes from the repository E2E workflow fixture in test.
 	cmd.Env = env
 	output, err := cmd.CombinedOutput()
 	return string(output), err
@@ -148,7 +148,7 @@ func TestE2EWorkflowStagingFailsWhenFindFails(t *testing.T) {
 		if err != nil {
 			t.Fatalf("staging script failed: %v\n%s", err, output)
 		}
-		content, err := os.ReadFile(filepath.Join(runnerTemp, "e2e-upload", "nested", "ready-terminal.png"))
+		content, err := os.ReadFile(filepath.Join(runnerTemp, "e2e-upload", "nested", "ready-terminal.png")) //nolint:gosec // path is under a test-controlled temporary directory.
 		if err != nil || string(content) != "allowed" {
 			t.Fatalf("allowlisted artifact not staged: content=%q err=%v", string(content), err)
 		}
@@ -166,7 +166,7 @@ func TestE2EWorkflowStagingFailsWhenFindFails(t *testing.T) {
 		uploadDir := filepath.Join(runnerTemp, "e2e-upload")
 		fakeBin := t.TempDir()
 		fakeFind := filepath.Join(fakeBin, "find")
-		if err := os.WriteFile(fakeFind, []byte("#!/bin/sh\necho SENTINEL_FIND_FAILURE >&2\nexit 1\n"), 0o700); err != nil {
+		if err := os.WriteFile(fakeFind, []byte("#!/bin/sh\necho SENTINEL_FIND_FAILURE >&2\nexit 1\n"), 0o700); err != nil { //nolint:gosec // test stub must be executable.
 			t.Fatal(err)
 		}
 		envOverrides := map[string]string{
