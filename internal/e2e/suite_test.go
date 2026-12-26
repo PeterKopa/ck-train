@@ -1699,6 +1699,78 @@ func TestOptionsFromEnv(t *testing.T) {
 	}
 }
 
+func TestOptionsFromEnvReuseArtifactAndBrowserImageTag(t *testing.T) {
+	repo := t.TempDir()
+	lookup := func(values map[string]string) func(string) (string, bool) {
+		return func(key string) (string, bool) {
+			value, ok := values[key]
+			return value, ok
+		}
+	}
+	opts, err := OptionsFromEnv(repo, lookup(map[string]string{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.ReuseOnly || opts.ArtifactDir != filepath.Join(repo, "artifacts", "e2e") {
+		t.Fatalf("defaults reuse=%t artifactDir=%q", opts.ReuseOnly, opts.ArtifactDir)
+	}
+	if opts.BrowserImageTag != defaultBrowserImageTag {
+		t.Fatalf("default browser image tag=%q want %q", opts.BrowserImageTag, defaultBrowserImageTag)
+	}
+	if opts.BrowserImageID != "" {
+		t.Fatalf("default browser image ID=%q want empty", opts.BrowserImageID)
+	}
+	artifactDir := filepath.Join(t.TempDir(), "custom-artifacts")
+	expectedImageID := "sha256:" + strings.Repeat("a", 64)
+	opts, err = OptionsFromEnv(repo, lookup(map[string]string{
+		"CKTRAIN_E2E_REUSE_ONLY":       "1",
+		"E2E_ARTIFACT_DIR":             artifactDir,
+		"CKTRAIN_E2E_BROWSER_IMAGE":    "ck-train-e2e-browser:custom",
+		"CKTRAIN_E2E_BROWSER_IMAGE_ID": expectedImageID,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opts.ReuseOnly || opts.ArtifactDir != artifactDir || opts.BrowserImageTag != "ck-train-e2e-browser:custom" ||
+		opts.BrowserImageID != expectedImageID {
+		t.Fatalf("reuse/artifact/tag/image ID parsed=%+v", opts)
+	}
+	for _, invalidID := range []string{
+		"not-an-image-id",
+		"ck-train-e2e-browser:custom",
+		"sha256:short",
+		"sha512:" + strings.Repeat("a", 64),
+	} {
+		if _, err := OptionsFromEnv(repo, lookup(map[string]string{"CKTRAIN_E2E_BROWSER_IMAGE_ID": invalidID})); err == nil {
+			t.Fatalf("expected invalid CKTRAIN_E2E_BROWSER_IMAGE_ID failure for %q", invalidID)
+		}
+	}
+	opts, err = OptionsFromEnv(repo, lookup(map[string]string{"CKTRAIN_E2E_REUSE_ONLY": "0"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.ReuseOnly {
+		t.Fatalf("reuse-only 0 parsed true: %+v", opts)
+	}
+	for _, invalid := range []string{"true", "yes", "2", "-1"} {
+		if _, err := OptionsFromEnv(repo, lookup(map[string]string{"CKTRAIN_E2E_REUSE_ONLY": invalid})); err == nil {
+			t.Fatalf("expected invalid CKTRAIN_E2E_REUSE_ONLY failure for %q", invalid)
+		}
+	}
+	for _, invalidTag := range []string{
+		"sha256:" + strings.Repeat("c", 64),
+		"chromedp/headless-shell:" + testSyntheticBrowserVer + "@" + testSyntheticBrowserDigest,
+		"registry.example/ck-train-e2e-browser:local",
+		"ck-train-e2e-browser",
+		"--help",
+		"ck-train-e2e-browser:bad tag",
+	} {
+		if _, err := OptionsFromEnv(repo, lookup(map[string]string{"CKTRAIN_E2E_BROWSER_IMAGE": invalidTag})); err == nil {
+			t.Fatalf("expected invalid CKTRAIN_E2E_BROWSER_IMAGE failure for %q", invalidTag)
+		}
+	}
+}
+
 func TestSuiteReportSanitizesSensitiveRuntimeContent(t *testing.T) {
 	repo := repoRootForTest(t)
 	checks := loadChecksForSuiteTest(t, filepath.Join(repo, "challenges"), "basic-workload")

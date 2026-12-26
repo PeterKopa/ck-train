@@ -86,6 +86,72 @@ func TestRecoveryReportRendersStructuredActionableGuidance(t *testing.T) {
 	}
 }
 
+func TestRecoveryReportOmitsSuccessfulAlreadyAbsentNamespaceGuidance(t *testing.T) {
+	report := Report{
+		Cluster: ClusterReport{
+			Name:             "ck-train-kind",
+			Context:          "kind-ck-train-kind",
+			Ownership:        ownershipReused,
+			ManualDeleteHint: "kind delete cluster --name ck-train-kind",
+		},
+		Examples: []ExampleReport{{
+			FeatureURI:    "playability/basic-workload.feature",
+			FeatureName:   "Play basic-workload",
+			Channel:       "CLI",
+			ChallengeID:   "basic-workload",
+			Namespace:     "ck-train-e2e-already-gone",
+			NamespaceUID:  "11111111-2222-3333-4444-555555555555",
+			Passed:        true,
+			DeletionState: namespaceDeletionAlreadyAbsent,
+		}},
+	}
+	recovery := BuildRecoveryReport(report)
+	if len(recovery.Examples) != 0 {
+		t.Fatalf("already-absent success should not produce recovery guidance: %+v", recovery.Examples)
+	}
+	rendered := RenderRecoveryReport(report)
+	if strings.Contains(rendered, "ck-train-e2e-already-gone") || strings.Contains(rendered, "11111111-2222-3333-4444-555555555555") {
+		t.Fatalf("rendered recovery included already-absent namespace:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "manualKindDelete: kind delete cluster --name ck-train-kind") {
+		t.Fatalf("cluster-level recovery guidance missing:\n%s", rendered)
+	}
+	if report.Examples[0].DeletionState != namespaceDeletionAlreadyAbsent || report.Examples[0].NamespaceUID == "" {
+		t.Fatalf("suite report outcome was not preserved: %+v", report.Examples[0])
+	}
+
+	report.Examples = append(report.Examples, ExampleReport{
+		FeatureURI:    "playability/basic-workload.feature",
+		FeatureName:   "Play basic-workload",
+		Channel:       "GUI",
+		ChallengeID:   "basic-workload",
+		Namespace:     "ck-train-e2e-retained",
+		NamespaceUID:  "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+		Passed:        false,
+		DeletionState: namespaceDeletionRetained,
+	})
+	recovery = BuildRecoveryReport(report)
+	if len(recovery.Examples) != 1 || recovery.Examples[0].Namespace != "ck-train-e2e-retained" || !recovery.Examples[0].Retained {
+		t.Fatalf("retained namespace guidance missing: %+v", recovery.Examples)
+	}
+	if !strings.Contains(recovery.Examples[0].CleanupCondition, "Preconditions{UID") || !strings.Contains(recovery.Examples[0].UidCheckCommand, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee") {
+		t.Fatalf("retained namespace lost UID-safe guidance: %+v", recovery.Examples[0])
+	}
+	rendered = RenderRecoveryReport(report)
+	if strings.Contains(rendered, "ck-train-e2e-already-gone") {
+		t.Fatalf("rendered recovery reintroduced already-absent namespace:\n%s", rendered)
+	}
+	for _, wanted := range []string{
+		"namespace=ck-train-e2e-retained",
+		"uid=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+		"cleanupHelper:",
+	} {
+		if !strings.Contains(rendered, wanted) {
+			t.Fatalf("rendered recovery missing retained guidance %q:\n%s", wanted, rendered)
+		}
+	}
+}
+
 func TestCleanupRecoveryNamespaceUIDPreconditionBarriers(t *testing.T) {
 	scheme := runtime.NewScheme()
 

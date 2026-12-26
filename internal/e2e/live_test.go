@@ -1,7 +1,9 @@
 package main
 
 import (
+	"archive/zip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,14 +16,47 @@ import (
 	"time"
 
 	"github.com/PeterKopa/ck-train/internal/challenges"
+	"github.com/chromedp/chromedp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-func liveBrowserPath() string {
-	return resolveBrowserPath(guiChannelOptions{}, channelEnv{})
+type livePlayabilitySetup struct {
+	opts            Options
+	browserManager  *browserManager
+	preparedBrowser *preparedBrowserImage
+	examBefore      string
+}
+
+func prepareLivePlayability(ctx context.Context, repo string, lookupEnv func(string) (string, bool), deps mainDeps, load liveBrowserLoader, open func(context.Context, targetOptions) (*suiteTarget, error)) (livePlayabilitySetup, error) {
+	opts, manager, prepared, err := prepareLiveEnvironment(ctx, repo, lookupEnv, deps, load)
+	if err != nil {
+		return livePlayabilitySetup{}, fmt.Errorf("prepare live browser environment: %w", err)
+	}
+	if open == nil {
+		open = openTarget
+	}
+	beforeTarget, err := open(ctx, targetOptions{RepoRoot: repo, ReuseOnly: opts.ReuseOnly})
+	if err != nil {
+		return livePlayabilitySetup{}, fmt.Errorf("open target before live run: %w", err)
+	}
+	examBefore, err := liveExamBasicState(ctx, beforeTarget)
+	_ = beforeTarget.Close()
+	if err != nil {
+		return livePlayabilitySetup{}, fmt.Errorf("inspect exam-basic before: %w", err)
+	}
+	return livePlayabilitySetup{
+		opts:            opts,
+		browserManager:  manager,
+		preparedBrowser: prepared,
+		examBefore:      examBefore,
+	}, nil
+}
+
+func liveSuiteDeps(manager *browserManager) suiteDeps {
+	return suiteDeps{startBrowser: manager.Start}
 }
 
 func liveReadMaybe(path string) ([]byte, bool, error) {
@@ -208,11 +243,6 @@ func TestLivePlayability(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	repo := repoRootForTest(t)
-	browserPath := liveBrowserPath()
-	if browserPath == "" {
-		t.Fatal("no browser executable found (set CKTRAIN_E2E_BROWSER, CHROME_PATH, or CHROME)")
-	}
-	reuseOnly := os.Getenv("CKTRAIN_E2E_REUSE_ONLY") == "1"
 	progressPath := filepath.Join(repo, ".ck-train-progress.json")
 	progressBefore, progressExisted, err := liveReadMaybe(progressPath)
 	if err != nil {
@@ -229,6 +259,12 @@ func TestLivePlayability(t *testing.T) {
 		t.Fatal(err)
 	}
 	contextBefore := liveCurrentContext()
+	setup, err := prepareLivePlayability(ctx, repo, os.LookupEnv, mainDeps{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, browserManager, preparedBrowser := setup.opts, setup.browserManager, setup.preparedBrowser
+	reuseOnly := opts.ReuseOnly
 
 	registry, err := challenges.LoadDir(filepath.Join(repo, "challenges"))
 	if err != nil {
@@ -241,7 +277,7 @@ func TestLivePlayability(t *testing.T) {
 	if len(challenge.Spec.Checks) != 9 {
 		t.Fatalf("basic-workload checks=%d want 9", len(challenge.Spec.Checks))
 	}
-	featuresDir := filepath.Join(repo, "internal", "e2e", "features")
+	featuresDir := opts.FeaturesDir
 	shippedCases, err := discoverFeatureCasesFromPaths(featuresDir, []string{"."})
 	if err != nil {
 		t.Fatal(err)
@@ -268,16 +304,10 @@ func TestLivePlayability(t *testing.T) {
 		t.Fatalf("baseline check id %q not in challenge checks", baselineID)
 	}
 
-	beforeTarget, err := openTarget(ctx, targetOptions{RepoRoot: repo, ReuseOnly: reuseOnly})
-	if err != nil {
-		t.Fatalf("open target before live run: %v", err)
-	}
-	examBefore, err := liveExamBasicState(ctx, beforeTarget)
-	_ = beforeTarget.Close()
-	if err != nil {
-		t.Fatalf("inspect exam-basic before: %v", err)
-	}
+	examBefore := setup.examBefore
 
+	// This evidence harness performs two complete suite invocations (capture on
+	// then off) plus extra probes; it is distinct from one `make test-e2e` run.
 	var reports [2]Report
 	var durations [2]time.Duration
 	for run := 1; run <= 2; run++ {
@@ -287,20 +317,21 @@ func TestLivePlayability(t *testing.T) {
 			screenshots = captureAlways
 			video = captureAlways
 		}
-		opts := Options{
+		runOpts := Options{
 			RepoRoot:           repo,
 			FeaturesDir:        featuresDir,
 			ChallengesDir:      filepath.Join(repo, "challenges"),
 			ArtifactDir:        filepath.Join(t.TempDir(), fmt.Sprintf("artifacts-%d", run)),
-			BrowserPath:        browserPath,
+			BrowserImageTag:    browserManager.imageTag,
 			ReuseOnly:          reuseOnly,
 			Concurrency:        1,
 			BrowserConcurrency: 1,
 			Screenshots:        screenshots,
 			Video:              video,
+			preparedBrowser:    preparedBrowser,
 		}
 		runStart := time.Now()
-		report, err := Run(ctx, opts)
+		report, err := runSuite(ctx, runOpts, liveSuiteDeps(browserManager))
 		durations[run-1] = time.Since(runStart)
 		liveCleanupRetainedNamespaces(t, repo, reuseOnly, report)
 		if err != nil {
@@ -345,7 +376,7 @@ func TestLivePlayability(t *testing.T) {
 			if len(guiExample.CaptureErrors) != 0 {
 				t.Fatalf("live run 1 capture errors: %v", guiExample.CaptureErrors)
 			}
-			liveAssertArtifacts(t, guiExample.Artifacts, opts.ArtifactDir)
+			liveAssertArtifacts(t, guiExample.Artifacts, runOpts.ArtifactDir)
 		} else if len(guiExample.Artifacts) != 0 || len(guiExample.CaptureErrors) != 0 {
 			t.Fatalf("live run 2 capture disabled but artifacts/errors present: artifacts=%v errors=%v", guiExample.Artifacts, guiExample.CaptureErrors)
 		}
@@ -403,10 +434,10 @@ func TestLivePlayability(t *testing.T) {
 	liveInspectWorkload(t, ctx, repo, afterTarget, cliCase)
 
 	// Real xterm non-zero failure and disconnect evidence.
-	liveNonZeroGUIFailureEvidence(t, ctx, repo, browserPath, reuseOnly)
+	liveNonZeroGUIFailureEvidence(t, ctx, repo, browserManager, preparedBrowser, reuseOnly)
 
 	// Parallel browser/channel capture evidence stays in its own artifact tree.
-	liveParallelCaptureEvidence(t, ctx, repo, featuresDir, browserPath, reuseOnly)
+	liveParallelCaptureEvidence(t, ctx, repo, featuresDir, browserManager, preparedBrowser, reuseOnly)
 }
 
 func liveInspectWorkload(t *testing.T, ctx context.Context, repo string, target *suiteTarget, cliCase *caseSpec) {
@@ -506,7 +537,7 @@ func liveInspectWorkload(t *testing.T, ctx context.Context, repo string, target 
 	t.Logf("live learner-recipe workload inspection ok: container web port 80, ClusterIP service selector app=web")
 }
 
-func liveNonZeroGUIFailureEvidence(t *testing.T, ctx context.Context, repo, browserPath string, reuseOnly bool) {
+func liveNonZeroGUIFailureEvidence(t *testing.T, ctx context.Context, repo string, browserManager *browserManager, prepared *preparedBrowserImage, reuseOnly bool) {
 	t.Helper()
 	target, err := openTarget(ctx, targetOptions{RepoRoot: repo, ReuseOnly: reuseOnly})
 	if err != nil {
@@ -559,7 +590,16 @@ func liveNonZeroGUIFailureEvidence(t *testing.T, ctx context.Context, repo, brow
 			_ = fixture.DeleteNamespace()
 		}
 	}()
-	prepared := fixture.Prepared
+	shared, err := browserManager.Start(ctx, prepared)
+	if err != nil {
+		t.Fatalf("start shared browser for nonzero probe: %v", err)
+	}
+	defer func() {
+		if closeErr := shared.Close(); closeErr != nil {
+			t.Errorf("close shared browser for nonzero probe: %v", closeErr)
+		}
+	}()
+	preparedFixture := fixture.Prepared
 	env := channelEnv{
 		Channel:          "GUI",
 		BaseURL:          fixture.BaseURL,
@@ -567,20 +607,20 @@ func liveNonZeroGUIFailureEvidence(t *testing.T, ctx context.Context, repo, brow
 		ChallengeID:      "basic-workload",
 		Namespace:        namespace,
 		KubeconfigPath:   target.Snapshot.KubeconfigPath,
-		BrowserPath:      browserPath,
+		Browser:          shared,
 		RuntimeDir:       fixture.RuntimeDir,
 		ArtifactDir:      t.TempDir(),
 		Screenshots:      captureOff,
 		Video:            captureOff,
-		ExpectedChecks:   prepared.Challenge.Spec.Checks,
-		ChallengeTitle:   prepared.Challenge.Metadata.Title,
-		ChallengeSummary: prepared.Challenge.Spec.Summary,
-		Instructions:     prepared.Challenge.Spec.Instructions,
-		HintTitles:       hintTitles(prepared.Challenge),
+		ExpectedChecks:   preparedFixture.Challenge.Spec.Checks,
+		ChallengeTitle:   preparedFixture.Challenge.Metadata.Title,
+		ChallengeSummary: preparedFixture.Challenge.Spec.Summary,
+		Instructions:     preparedFixture.Challenge.Spec.Instructions,
+		HintTitles:       hintTitles(preparedFixture.Challenge),
 		CaptureLimits:    defaultCaptureLimits(),
 		MediaBudget:      newSuiteMediaBudget(defaultCaptureLimits().SuiteMediaBudget),
 	}
-	adapter := newGUIChannel(guiChannelOptions{BrowserPath: browserPath})
+	adapter := newGUIChannel(guiChannelOptions{})
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -605,13 +645,15 @@ func liveNonZeroGUIFailureEvidence(t *testing.T, ctx context.Context, repo, brow
 	}
 	t.Logf("live GUI non-zero evidence: %v", execErr)
 
-	closed, err := evalGUIValue[bool](adapter.channelCtx, `(() => {
+	closeCtx, cancelClose := adapter.operationContext(ctx, guiVerifyTimeout)
+	closed, err := evalGUIValue[bool](closeCtx, `(() => {
 		if (typeof socket !== 'undefined' && socket) {
 			socket.close();
 			return true;
 		}
 		return false;
 	})()`)
+	cancelClose()
 	if err != nil || !closed {
 		t.Fatalf("close live GUI WebSocket: closed=%v err=%v", closed, err)
 	}
@@ -641,16 +683,151 @@ func liveNonZeroGUIFailureEvidence(t *testing.T, ctx context.Context, repo, brow
 	cleanupNamespace = false
 }
 
+type liveParallelIsolationState struct {
+	mu              sync.Mutex
+	ready           atomic.Int32
+	markerReady     chan struct{}
+	labels          map[string]string
+	identities      map[string]string
+	contextID       map[string]string
+	targetID        map[string]string
+	markers         map[string]string
+	errors          []string
+	markerBarrierOK bool
+}
+
+func newLiveParallelIsolationState() *liveParallelIsolationState {
+	return &liveParallelIsolationState{
+		markerReady: make(chan struct{}),
+		labels:      make(map[string]string),
+		identities:  make(map[string]string),
+		contextID:   make(map[string]string),
+		targetID:    make(map[string]string),
+		markers:     make(map[string]string),
+	}
+}
+
+func (s *liveParallelIsolationState) recordError(message string) {
+	s.mu.Lock()
+	s.errors = append(s.errors, message)
+	s.mu.Unlock()
+}
+
+func (s *liveParallelIsolationState) recordIdentity(label, marker, contextID, targetID string) {
+	s.mu.Lock()
+	s.labels[label] = label
+	s.markers[label] = marker
+	s.contextID[label] = contextID
+	s.targetID[label] = targetID
+	s.identities[label] = contextID + "/" + targetID
+	s.mu.Unlock()
+}
+
+func (s *liveParallelIsolationState) validate() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.errors) > 0 {
+		return errors.New(strings.Join(s.errors, "; "))
+	}
+	if len(s.labels) != 2 || len(s.identities) != 2 || len(s.markers) != 2 {
+		return errors.New("parallel browser isolation did not record both contexts")
+	}
+	seenContexts := map[string]bool{}
+	seenTargets := map[string]bool{}
+	seenMarkers := map[string]bool{}
+	seenIdentities := map[string]bool{}
+	for label := range s.labels {
+		if s.contextID[label] == "" || s.targetID[label] == "" || s.markers[label] == "" {
+			return fmt.Errorf("parallel browser context %s identity/marker incomplete", label)
+		}
+		if seenContexts[s.contextID[label]] || seenTargets[s.targetID[label]] || seenMarkers[s.markers[label]] || seenIdentities[s.identities[label]] {
+			return fmt.Errorf("parallel browser contexts collided: identities=%v markers=%v", s.identities, s.markers)
+		}
+		seenContexts[s.contextID[label]] = true
+		seenTargets[s.targetID[label]] = true
+		seenMarkers[s.markers[label]] = true
+		seenIdentities[s.identities[label]] = true
+	}
+	s.markerBarrierOK = true
+	return nil
+}
+
+func (s *liveParallelIsolationState) summary() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	parts := make([]string, 0, len(s.labels))
+	for _, label := range []string{"1", "2"} {
+		if _, ok := s.labels[label]; !ok {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("ctx%s=%s marker=%s", label, s.identities[label], s.markers[label]))
+	}
+	return strings.Join(parts, " ")
+}
+
+func (s *liveParallelIsolationState) validateMarkersInSnapshots(channel *liveOverlapChannel, snapshot terminalSnapshot) error {
+	if err := s.validate(); err != nil {
+		return err
+	}
+	if !snapshot.HasExactMarker(channel.marker) {
+		return fmt.Errorf("own terminal marker %q missing from context %s", channel.marker, channel.label)
+	}
+	if snapshot.HasExactMarker(channel.peerMarker) {
+		return fmt.Errorf("peer terminal marker %q leaked into context %s", channel.peerMarker, channel.label)
+	}
+	return nil
+}
+
 type liveOverlapChannel struct {
 	*guiChannel
-	barrier   *chan struct{}
-	peerError <-chan error
-	failed    chan<- error
-	failOnce  *sync.Once
-	started   *atomic.Int32
-	active    *atomic.Int32
-	max       *atomic.Int32
-	closeOnce sync.Once
+	barrier         *chan struct{}
+	peerError       <-chan error
+	failed          chan<- error
+	failOnce        *sync.Once
+	started         *atomic.Int32
+	active          *atomic.Int32
+	max             *atomic.Int32
+	waitPeerClosed  <-chan struct{}
+	signalPeerClose func()
+	peerSurvived    *atomic.Bool
+	closeOnce       sync.Once
+	label           string
+	marker          string
+	peerMarker      string
+	isolation       *liveParallelIsolationState
+}
+
+func (c *liveOverlapChannel) waitForPeerClose(ctx context.Context) error {
+	if c.waitPeerClosed == nil {
+		return nil
+	}
+	timer := time.NewTimer(90 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-c.waitPeerClosed:
+		if c.peerSurvived != nil {
+			c.peerSurvived.Store(true)
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return errors.New("parallel peer context did not close in time")
+	}
+}
+
+func (c *liveOverlapChannel) Execute(ctx context.Context, env channelEnv, cmd command) error {
+	if err := c.waitForPeerClose(ctx); err != nil {
+		return err
+	}
+	return c.guiChannel.Execute(ctx, env, cmd)
+}
+
+func (c *liveOverlapChannel) Verify(ctx context.Context, env channelEnv) (channelVerifyResponse, error) {
+	if err := c.waitForPeerClose(ctx); err != nil {
+		return channelVerifyResponse{}, err
+	}
+	return c.guiChannel.Verify(ctx, env)
 }
 
 func (c *liveOverlapChannel) Start(ctx context.Context, env channelEnv) error {
@@ -673,7 +850,6 @@ func (c *liveOverlapChannel) Start(ctx context.Context, env channelEnv) error {
 	defer timer.Stop()
 	select {
 	case <-*c.barrier:
-		return nil
 	case err := <-c.peerError:
 		_ = c.Close(context.Background())
 		if err == nil {
@@ -687,13 +863,100 @@ func (c *liveOverlapChannel) Start(ctx context.Context, env channelEnv) error {
 		_ = c.Close(context.Background())
 		return ctx.Err()
 	}
+	if err := c.verifyIsolation(ctx, env); err != nil {
+		c.failOnce.Do(func() { c.failed <- err })
+		_ = c.Close(context.Background())
+		return err
+	}
+	return nil
+}
+
+func (c *liveOverlapChannel) verifyIsolation(ctx context.Context, env channelEnv) (err error) {
+	if c.isolation == nil || c.marker == "" || c.peerMarker == "" || c.label == "" {
+		return nil
+	}
+	signaled := false
+	signalReady := func() {
+		if signaled {
+			return
+		}
+		signaled = true
+		if c.isolation.ready.Add(1) == 2 {
+			close(c.isolation.markerReady)
+		}
+	}
+	defer func() {
+		if err != nil {
+			c.isolation.recordError(err.Error())
+		}
+		signalReady()
+	}()
+	chromeCtx := chromedp.FromContext(c.channelCtx)
+	if chromeCtx == nil || chromeCtx.Target == nil || chromeCtx.BrowserContextID == "" || chromeCtx.Target.TargetID == "" {
+		return fmt.Errorf("context %s browser identity unavailable", c.label)
+	}
+	c.isolation.recordIdentity(c.label, c.marker, string(chromeCtx.BrowserContextID), string(chromeCtx.Target.TargetID))
+	if c.guard != nil {
+		c.guard.AllowLine(c.marker)
+	}
+	if err := c.guiChannel.Execute(ctx, env, command{ExpandedText: "echo " + c.marker}); err != nil {
+		return fmt.Errorf("context %s marker write failed: %w", c.label, err)
+	}
+	expression := fmt.Sprintf(`(() => { localStorage.setItem('ck-train-parallel-probe', %q); return localStorage.getItem('ck-train-parallel-probe'); })()`, c.marker)
+	evalCtx, cancelEval := c.probeContext(ctx)
+	stored, err := evalGUIValue[string](evalCtx, expression)
+	cancelEval()
+	if err != nil || stored != c.marker {
+		return fmt.Errorf("context %s storage marker write failed: stored=%q err=%v", c.label, stored, err)
+	}
+	signalReady()
+	markerTimer := time.NewTimer(90 * time.Second)
+	defer markerTimer.Stop()
+	select {
+	case <-c.isolation.markerReady:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-markerTimer.C:
+		return errors.New("parallel marker barrier timeout")
+	}
+	if err := c.isolation.validate(); err != nil {
+		return err
+	}
+	snapshotCtx, cancelSnapshot := c.probeContext(ctx)
+	snapshot, err := readTerminalSnapshot(snapshotCtx)
+	cancelSnapshot()
+	if err != nil {
+		return fmt.Errorf("context %s terminal snapshot failed: %w", c.label, err)
+	}
+	if err := c.isolation.validateMarkersInSnapshots(c, snapshot); err != nil {
+		return err
+	}
+	finalCtx, cancelFinal := c.probeContext(ctx)
+	stored, err = evalGUIValue[string](finalCtx, `localStorage.getItem('ck-train-parallel-probe')`)
+	cancelFinal()
+	if err != nil || stored != c.marker {
+		return fmt.Errorf("context %s storage marker crossed or changed: stored=%q err=%v", c.label, stored, err)
+	}
+	return nil
+}
+
+func (c *liveOverlapChannel) probeContext(parent context.Context) (context.Context, context.CancelFunc) {
+	if c.guiChannel != nil {
+		return c.operationContext(parent, guiVerifyTimeout)
+	}
+	return context.WithTimeout(parent, guiVerifyTimeout)
 }
 
 func (c *liveOverlapChannel) Close(ctx context.Context) error {
+	var err error
 	c.closeOnce.Do(func() {
 		c.active.Add(-1)
+		err = c.guiChannel.Close(ctx)
+		if c.signalPeerClose != nil {
+			c.signalPeerClose()
+		}
 	})
-	return c.guiChannel.Close(ctx)
+	return err
 }
 
 func parseGherkinRow(row string) []string {
@@ -765,7 +1028,100 @@ func deriveLiveParallelGUIRecipe(shipped, name string) (string, error) {
 	return strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n", nil
 }
 
-func liveParallelCaptureEvidence(t *testing.T, ctx context.Context, repo, shippedFeaturesDir, browserPath string, reuseOnly bool) {
+type liveSharedBrowserObserver struct {
+	inner   sharedBrowser
+	mu      sync.Mutex
+	created int
+	closed  int
+}
+
+func (o *liveSharedBrowserObserver) NewExampleContext(parent context.Context) (context.Context, context.CancelFunc, error) {
+	exampleCtx, cancel, err := o.NewExampleContextWithDisposal(parent)
+	if err != nil {
+		return nil, nil, err
+	}
+	return exampleCtx, func() {
+		_ = cancel()
+	}, nil
+}
+
+func (o *liveSharedBrowserObserver) NewExampleContextWithDisposal(parent context.Context) (context.Context, func() error, error) {
+	var cancel func() error
+	var exampleCtx context.Context
+	var err error
+	if disposal, ok := o.inner.(sharedBrowserWithDisposal); ok {
+		exampleCtx, cancel, err = disposal.NewExampleContextWithDisposal(parent)
+	} else {
+		var legacyCancel context.CancelFunc
+		exampleCtx, legacyCancel, err = o.inner.NewExampleContext(parent)
+		cancel = func() error {
+			legacyCancel()
+			return nil
+		}
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	o.mu.Lock()
+	o.created++
+	o.mu.Unlock()
+	var once sync.Once
+	var disposeErr error
+	wrapped := func() error {
+		once.Do(func() {
+			disposeErr = cancel()
+			o.mu.Lock()
+			o.closed++
+			o.mu.Unlock()
+		})
+		return disposeErr
+	}
+	return exampleCtx, wrapped, nil
+}
+
+func (o *liveSharedBrowserObserver) Close() error {
+	return o.inner.Close()
+}
+
+func (o *liveSharedBrowserObserver) Counts() (int, int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.created, o.closed
+}
+
+type videoArchiveManifest struct {
+	Frames    int `json:"frames"`
+	MaxWidth  int `json:"maxWidth"`
+	MaxHeight int `json:"maxHeight"`
+	MaxFPS    int `json:"maxFPS"`
+}
+
+func readVideoArchiveManifest(path string) (videoArchiveManifest, error) {
+	reader, err := zip.OpenReader(path)
+	if err != nil {
+		return videoArchiveManifest{}, fmt.Errorf("open video archive: %w", err)
+	}
+	defer func() { _ = reader.Close() }()
+	for _, entry := range reader.File {
+		if entry.Name != "manifest.json" {
+			continue
+		}
+		file, err := entry.Open()
+		if err != nil {
+			return videoArchiveManifest{}, fmt.Errorf("open video manifest: %w", err)
+		}
+		var manifest videoArchiveManifest
+		decodeErr := json.NewDecoder(file).Decode(&manifest)
+		_ = file.Close()
+		if decodeErr != nil {
+			return videoArchiveManifest{}, fmt.Errorf("decode video manifest: %w", decodeErr)
+		}
+		return manifest, nil
+	}
+	return videoArchiveManifest{}, errors.New("video archive manifest missing")
+}
+
+func liveParallelCaptureEvidence(t *testing.T, ctx context.Context, repo, shippedFeaturesDir string, browserManager *browserManager, preparedBrowser *preparedBrowserImage, reuseOnly bool) {
 	t.Helper()
 	shippedPath := filepath.Join(shippedFeaturesDir, "playability", "basic-workload.feature")
 	shipped, err := os.ReadFile(shippedPath) //nolint:gosec // path is under the repository's shipped features directory.
@@ -793,24 +1149,73 @@ func liveParallelCaptureEvidence(t *testing.T, ctx context.Context, repo, shippe
 		QueueDepth:       32,
 		SuiteMediaBudget: 8 << 20,
 	}
+	markerToken, err := randomHexToken(6)
+	if err != nil {
+		t.Fatalf("generate parallel marker token: %v", err)
+	}
+	markers := map[string]string{
+		"1": "CKTRAIN_PARALLEL_" + markerToken + "_1=alive",
+		"2": "CKTRAIN_PARALLEL_" + markerToken + "_2=alive",
+	}
+	isolation := newLiveParallelIsolationState()
 	barrier := make(chan struct{})
+	peerClosed := make(chan struct{})
 	peerFailure := make(chan error, 2)
 	var failOnce sync.Once
-	var started, active, maxActive atomic.Int32
+	var peerCloseOnce sync.Once
+	var started, active, maxActive, factorySeq atomic.Int32
+	var peerSurvived atomic.Bool
+	var sharedStartCalls atomic.Int32
+	var sharedMu sync.Mutex
+	var sharedObserver *liveSharedBrowserObserver
+	signalPeerClose := func() {
+		peerCloseOnce.Do(func() { close(peerClosed) })
+	}
 	deps := suiteDeps{
-		channels: map[string]channelFactory{
-			"GUI": func(env channelEnv) (channel, error) {
-				return &liveOverlapChannel{
-					guiChannel: newGUIChannel(guiChannelOptions{BrowserPath: browserPath}),
-					barrier:    &barrier,
-					peerError:  peerFailure,
-					failed:     peerFailure,
-					failOnce:   &failOnce,
-					started:    &started,
-					active:     &active,
-					max:        &maxActive,
-				}, nil
-			},
+		guiChannelFactory: func(env channelEnv) (channel, error) {
+			index := factorySeq.Add(1)
+			label := "1"
+			peerLabel := "2"
+			if index%2 == 0 {
+				label = "2"
+				peerLabel = "1"
+			}
+			channel := &liveOverlapChannel{
+				guiChannel:   newGUIChannel(guiChannelOptions{}),
+				barrier:      &barrier,
+				peerError:    peerFailure,
+				failed:       peerFailure,
+				failOnce:     &failOnce,
+				started:      &started,
+				active:       &active,
+				max:          &maxActive,
+				peerSurvived: &peerSurvived,
+				label:        label,
+				marker:       markers[label],
+				peerMarker:   markers[peerLabel],
+				isolation:    isolation,
+			}
+			if index == 1 {
+				channel.signalPeerClose = signalPeerClose
+			} else {
+				channel.waitPeerClosed = peerClosed
+			}
+			return channel, nil
+		},
+		startBrowser: func(startCtx context.Context, image *preparedBrowserImage) (sharedBrowser, error) {
+			sharedStartCalls.Add(1)
+			if image == nil || image.ID != preparedBrowser.ID {
+				return nil, errors.New("parallel probe received a different browser image identity")
+			}
+			shared, err := browserManager.Start(startCtx, image)
+			if err != nil {
+				return nil, err
+			}
+			observer := &liveSharedBrowserObserver{inner: shared}
+			sharedMu.Lock()
+			sharedObserver = observer
+			sharedMu.Unlock()
+			return observer, nil
 		},
 	}
 	opts := Options{
@@ -818,7 +1223,7 @@ func liveParallelCaptureEvidence(t *testing.T, ctx context.Context, repo, shippe
 		FeaturesDir:        featuresDir,
 		ChallengesDir:      filepath.Join(repo, "challenges"),
 		ArtifactDir:        filepath.Join(t.TempDir(), "parallel-artifacts"),
-		BrowserPath:        browserPath,
+		BrowserImageTag:    browserManager.imageTag,
 		ReuseOnly:          reuseOnly,
 		ParallelChannels:   true,
 		Concurrency:        2,
@@ -826,14 +1231,34 @@ func liveParallelCaptureEvidence(t *testing.T, ctx context.Context, repo, shippe
 		Screenshots:        captureAlways,
 		Video:              captureAlways,
 		CaptureLimits:      limits,
+		preparedBrowser:    preparedBrowser,
 	}
 	report, err := runSuite(ctx, opts, deps)
 	liveCleanupRetainedNamespaces(t, repo, reuseOnly, report)
 	if err != nil || !report.Passed || len(report.Examples) != 2 {
 		t.Fatalf("live parallel browser capture run failed: err=%v report=%+v", err, report)
 	}
-	if maxActive.Load() < 2 {
-		t.Fatalf("parallel GUI examples did not overlap: maxActive=%d", maxActive.Load())
+	if maxActive.Load() != 2 {
+		t.Fatalf("parallel GUI examples overlap maxActive=%d want 2", maxActive.Load())
+	}
+	if err := isolation.validate(); err != nil {
+		t.Fatalf("parallel GUI marker/storage/identity isolation failed: %v", err)
+	}
+	if sharedStartCalls.Load() != 1 {
+		t.Fatalf("parallel GUI examples started shared browser %d times, want 1", sharedStartCalls.Load())
+	}
+	sharedMu.Lock()
+	observer := sharedObserver
+	sharedMu.Unlock()
+	if observer == nil {
+		t.Fatal("parallel probe shared browser observer missing")
+	}
+	createdContexts, closedContexts := observer.Counts()
+	if createdContexts != 2 || closedContexts != 2 {
+		t.Fatalf("parallel browser contexts created=%d closed=%d, want 2/2 in one container", createdContexts, closedContexts)
+	}
+	if !peerSurvived.Load() {
+		t.Fatal("parallel probe did not observe peer context survival after first context close")
 	}
 	namespaces := map[string]bool{}
 	var totalMediaBytes int64
@@ -850,6 +1275,7 @@ func liveParallelCaptureEvidence(t *testing.T, ctx context.Context, repo, shippe
 			t.Fatalf("parallel GUI capture errors: %+v", example.CaptureErrors)
 		}
 		foundVideo := false
+		archiveSummary := "frames=0"
 		for _, artifact := range example.Artifacts {
 			if !strings.Contains(artifact, example.Namespace+"-gui") {
 				t.Fatalf("parallel GUI artifact not isolated to namespace %q: %q", example.Namespace, artifact)
@@ -860,6 +1286,20 @@ func liveParallelCaptureEvidence(t *testing.T, ctx context.Context, repo, shippe
 			}
 			if filepath.Base(artifact) == "video-frames.zip" {
 				foundVideo = true
+				manifest, err := readVideoArchiveManifest(artifact)
+				if err != nil {
+					t.Fatalf("parallel video archive manifest: %v", err)
+				}
+				if manifest.Frames <= 0 || manifest.Frames > limits.MaxFrames {
+					t.Fatalf("parallel video frames=%d maxFrames=%d", manifest.Frames, limits.MaxFrames)
+				}
+				if info.Size() > limits.MaxBytes {
+					t.Fatalf("parallel video archive bytes=%d maxBytes=%d", info.Size(), limits.MaxBytes)
+				}
+				if manifest.MaxWidth != limits.MaxWidth || manifest.MaxHeight != limits.MaxHeight || manifest.MaxFPS != limits.MaxFPS {
+					t.Fatalf("parallel video archive manifest limits=%+v want width=%d height=%d fps=%d", manifest, limits.MaxWidth, limits.MaxHeight, limits.MaxFPS)
+				}
+				archiveSummary = fmt.Sprintf("frames=%d archiveBytes=%d maxFrames=%d maxBytes=%d maxFPS=%d", manifest.Frames, info.Size(), limits.MaxFrames, limits.MaxBytes, limits.MaxFPS)
 				totalMediaBytes += info.Size()
 			} else if strings.HasSuffix(strings.ToLower(artifact), ".png") || strings.HasSuffix(strings.ToLower(artifact), ".jpg") || strings.HasSuffix(strings.ToLower(artifact), ".jpeg") {
 				totalMediaBytes += info.Size()
@@ -868,10 +1308,11 @@ func liveParallelCaptureEvidence(t *testing.T, ctx context.Context, repo, shippe
 		if !foundVideo {
 			t.Fatalf("parallel GUI example missing bounded video recording: %v", example.Artifacts)
 		}
-		logParts = append(logParts, fmt.Sprintf("namespace=%s artifacts=%v", example.Namespace, example.Artifacts))
+		logParts = append(logParts, fmt.Sprintf("namespace=%s %s artifacts=%v", example.Namespace, archiveSummary, example.Artifacts))
 	}
 	if totalMediaBytes <= 0 || totalMediaBytes > limits.SuiteMediaBudget {
 		t.Fatalf("parallel capture aggregate media bytes=%d limit=%d", totalMediaBytes, limits.SuiteMediaBudget)
 	}
-	t.Logf("live parallel browser capture evidence: maxActive=%d mediaBytes=%d limit=%d %s", maxActive.Load(), totalMediaBytes, limits.SuiteMediaBudget, strings.Join(logParts, "; "))
+	t.Logf("live parallel browser capture evidence: image=%s oneContainer=true contexts=%d/%d peerSurvivedAfterClose=true maxActive=%d mediaBytes=%d limit=%d maxFrames=%d maxBytes=%d isolation=[%s] %s",
+		preparedBrowser.ID, createdContexts, closedContexts, maxActive.Load(), totalMediaBytes, limits.SuiteMediaBudget, limits.MaxFrames, limits.MaxBytes, isolation.summary(), strings.Join(logParts, "; "))
 }

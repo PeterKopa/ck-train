@@ -8,9 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -34,9 +31,7 @@ const (
 	guiPollInterval          = 25 * time.Millisecond
 )
 
-type guiChannelOptions struct {
-	BrowserPath string
-}
+type guiChannelOptions struct{}
 
 type guiBrowserLockKey struct{}
 
@@ -349,12 +344,9 @@ type guiChannel struct {
 
 	mu                  sync.Mutex
 	browser             *browserGate
-	allocCtx            context.Context
-	cancelAlloc         context.CancelFunc
-	browserCtx          context.Context
-	cancelBrowser       context.CancelFunc
 	channelCtx          context.Context
 	cancelChannel       context.CancelFunc
+	cancelBrowser       func() error
 	observer            *guiObserver
 	guard               *mediaGuard
 	capture             *captureSession
@@ -373,33 +365,6 @@ type guiChannel struct {
 
 func newGUIChannel(options guiChannelOptions) *guiChannel {
 	return &guiChannel{opts: options, browser: newBrowserGate()}
-}
-
-func resolveBrowserPath(options guiChannelOptions, env channelEnv) string {
-	candidates := []string{
-		options.BrowserPath,
-		env.BrowserPath,
-		os.Getenv("CKTRAIN_E2E_BROWSER"),
-		os.Getenv("CHROME_PATH"),
-		os.Getenv("CHROME"),
-	}
-	for _, candidate := range candidates {
-		trimmed := strings.TrimSpace(candidate)
-		if trimmed == "" {
-			continue
-		}
-		if strings.ContainsAny(trimmed, `/\`) {
-			info, err := os.Stat(trimmed) //nolint:gosec // browser path is explicitly configured by the caller or environment.
-			if err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
-				return trimmed
-			}
-			continue
-		}
-		if resolved, err := exec.LookPath(trimmed); err == nil {
-			return resolved
-		}
-	}
-	return ""
 }
 
 func runBoundedBrowserInit(ctx context.Context, timeout time.Duration, action func() error) error {
@@ -428,16 +393,11 @@ func (g *guiChannel) Start(parent context.Context, env channelEnv) error {
 	g.started = true
 	g.mu.Unlock()
 
-	browserPath := resolveBrowserPath(g.opts, env)
-	if browserPath == "" {
+	if env.Browser == nil {
 		return errors.New("gui_browser_missing")
 	}
 	if env.RuntimeDir == "" || env.BaseURL == "" || env.Origin == "" || env.ChallengeID == "" {
 		return errors.New("gui_environment_incomplete")
-	}
-	profileDir := filepath.Join(env.RuntimeDir, "browser-profile")
-	if err := os.MkdirAll(profileDir, 0o700); err != nil {
-		return errors.New("gui_profile_setup_failed")
 	}
 	expectedURL := strings.TrimRight(env.BaseURL, "/") + "/challenges/" + url.PathEscape(env.ChallengeID)
 	parsedBase, err := url.Parse(env.BaseURL)
@@ -454,23 +414,13 @@ func (g *guiChannel) Start(parent context.Context, env channelEnv) error {
 	g.expectedChecks = append([]challenges.Check(nil), env.ExpectedChecks...)
 	g.guard = buildMediaGuard(expectedURL, env)
 
-	allocOptions := append([]chromedp.ExecAllocatorOption{},
-		chromedp.DefaultExecAllocatorOptions[:]...)
-	allocOptions = append(allocOptions,
-		chromedp.ExecPath(browserPath),
-		chromedp.Flag("disable-gpu", true),
-		chromedp.WindowSize(1280, 900),
-		chromedp.UserDataDir(profileDir),
-	)
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(), allocOptions...)
-	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
-	channelCtx, cancelChannel := context.WithCancel(browserCtx)
-	channelCtx = withGUIBrowserLock(channelCtx, g.browser)
+	exampleCtx, cancelExample, err := newExampleBrowserContext(env.Browser)
+	if err != nil || exampleCtx == nil {
+		return errors.New("gui_browser_start_failed")
+	}
+	channelCtx, cancelChannel := context.WithCancel(withGUIBrowserLock(exampleCtx, g.browser))
 	g.mu.Lock()
-	g.allocCtx = allocCtx
-	g.cancelAlloc = cancelAlloc
-	g.browserCtx = browserCtx
-	g.cancelBrowser = cancelBrowser
+	g.cancelBrowser = cancelExample
 	g.channelCtx = channelCtx
 	g.cancelChannel = cancelChannel
 	g.mu.Unlock()
@@ -629,6 +579,23 @@ func (g *guiChannel) markCapturePageReady() {
 	if queueReady {
 		_ = capture.Checkpoint(context.Background(), "ready")
 	}
+}
+
+func newExampleBrowserContext(browser sharedBrowser) (context.Context, func() error, error) {
+	if browser == nil {
+		return nil, nil, errors.New("gui_browser_missing")
+	}
+	if disposal, ok := browser.(sharedBrowserWithDisposal); ok {
+		return disposal.NewExampleContextWithDisposal(context.Background())
+	}
+	exampleCtx, cancel, err := browser.NewExampleContext(context.Background())
+	if err != nil {
+		return nil, nil, err
+	}
+	return exampleCtx, func() error {
+		cancel()
+		return nil
+	}, nil
 }
 
 func (g *guiChannel) operationContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
@@ -1330,7 +1297,6 @@ func (g *guiChannel) Close(ctx context.Context) error {
 	guard := g.guard
 	cancelChannel := g.cancelChannel
 	cancelBrowser := g.cancelBrowser
-	cancelAlloc := g.cancelAlloc
 	g.mu.Unlock()
 	if capture != nil {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1346,13 +1312,21 @@ func (g *guiChannel) Close(ctx context.Context) error {
 	if cancelChannel != nil {
 		cancelChannel()
 	}
+	var closeErr error
 	if cancelBrowser != nil {
-		cancelBrowser()
+		timeout := 5 * time.Second
+		if ctx != nil {
+			if deadline, ok := ctx.Deadline(); ok {
+				if remaining := time.Until(deadline); remaining > 0 && remaining < timeout {
+					timeout = remaining
+				}
+			}
+		}
+		if err := runBoundedCancel(cancelBrowser, timeout); err != nil {
+			closeErr = fmt.Errorf("gui_context_close_failed: %w", err)
+		}
 	}
-	if cancelAlloc != nil {
-		cancelAlloc()
-	}
-	return nil
+	return closeErr
 }
 
 func containsString(values []string, wanted string) bool {

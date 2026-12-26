@@ -29,7 +29,8 @@ type Options struct {
 	FeaturesDir        string
 	ChallengesDir      string
 	ArtifactDir        string
-	BrowserPath        string
+	BrowserImageTag    string
+	BrowserImageID     string
 	KubectlPath        string
 	KindPath           string
 	ReuseOnly          bool
@@ -40,6 +41,9 @@ type Options struct {
 	Video              string
 	RunID              string
 	CaptureLimits      CaptureLimits
+
+	preparedBrowser *preparedBrowserImage
+	preflightCases  []*caseSpec
 }
 
 type ClusterReport struct {
@@ -82,6 +86,14 @@ type Report struct {
 }
 
 func OptionsFromEnv(repoRoot string, lookup ...func(string) (string, bool)) (Options, error) {
+	envLookup := os.LookupEnv
+	if len(lookup) > 0 && lookup[0] != nil {
+		envLookup = lookup[0]
+	}
+	return optionsFromEnv(repoRoot, envLookup)
+}
+
+func optionsFromEnv(repoRoot string, envLookup func(string) (string, bool)) (Options, error) {
 	if repoRoot == "" {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -89,20 +101,43 @@ func OptionsFromEnv(repoRoot string, lookup ...func(string) (string, bool)) (Opt
 		}
 		repoRoot = cwd
 	}
-	envLookup := os.LookupEnv
-	if len(lookup) > 0 && lookup[0] != nil {
-		envLookup = lookup[0]
+	if envLookup == nil {
+		envLookup = os.LookupEnv
 	}
 	opts := Options{
 		RepoRoot:           repoRoot,
 		FeaturesDir:        filepath.Join(repoRoot, "internal", "e2e", "features"),
 		ChallengesDir:      filepath.Join(repoRoot, "challenges"),
 		ArtifactDir:        filepath.Join(repoRoot, "artifacts", "e2e"),
+		BrowserImageTag:    defaultBrowserImageTag,
 		Concurrency:        1,
 		BrowserConcurrency: 1,
 		Screenshots:        "on-failure",
 		Video:              "off",
 	}
+	if value, ok := envLookup("E2E_ARTIFACT_DIR"); ok && strings.TrimSpace(value) != "" {
+		opts.ArtifactDir = strings.TrimSpace(value)
+	}
+	if value, ok := envLookup("CKTRAIN_E2E_REUSE_ONLY"); ok && strings.TrimSpace(value) != "" {
+		switch strings.TrimSpace(value) {
+		case "0":
+			opts.ReuseOnly = false
+		case "1":
+			opts.ReuseOnly = true
+		default:
+			return Options{}, errors.New("CKTRAIN_E2E_REUSE_ONLY must be 0 or 1")
+		}
+	}
+	browserImageTag, err := browserTagFromEnv(envLookup)
+	if err != nil {
+		return Options{}, err
+	}
+	opts.BrowserImageTag = browserImageTag
+	browserImageID, err := expectedBrowserImageIDFromEnv(envLookup)
+	if err != nil {
+		return Options{}, err
+	}
+	opts.BrowserImageID = browserImageID
 	if value, ok := envLookup("E2E_CONCURRENCY"); ok && strings.TrimSpace(value) != "" {
 		parsed, err := parsePositiveEnvInt("E2E_CONCURRENCY", value)
 		if err != nil {
@@ -195,6 +230,12 @@ func normalizeSuiteOptions(opts Options) (Options, error) {
 	if opts.ArtifactDir == "" {
 		opts.ArtifactDir = filepath.Join(opts.RepoRoot, "artifacts", "e2e")
 	}
+	if opts.BrowserImageTag == "" {
+		opts.BrowserImageTag = defaultBrowserImageTag
+	}
+	if err := validateBrowserImageTag(opts.BrowserImageTag); err != nil {
+		return Options{}, err
+	}
 	if opts.Concurrency == 0 {
 		opts.Concurrency = 1
 	}
@@ -236,6 +277,9 @@ type suiteDeps struct {
 	closeTarget             func(*suiteTarget) error
 	namespaceClientFactory  func(*suiteTarget) (namespaceClient, error)
 	channels                map[string]channelFactory
+	guiChannelFactory       channelFactory
+	prepareBrowser          func(context.Context, Options) (*preparedBrowserImage, error)
+	startBrowser            func(context.Context, *preparedBrowserImage) (sharedBrowser, error)
 	env                     envOps
 	verificationClock       verificationClock
 	verificationInterval    time.Duration
@@ -270,9 +314,16 @@ func defaultSuiteDeps(opts Options) suiteDeps {
 			"CLI": func(channelEnv) (channel, error) {
 				return newCLIChannel(cliChannelOptions{KubectlPath: opts.KubectlPath}), nil
 			},
-			"GUI": func(env channelEnv) (channel, error) {
-				return newGUIChannel(guiChannelOptions{BrowserPath: opts.BrowserPath}), nil
+			"GUI": func(channelEnv) (channel, error) {
+				return newGUIChannel(guiChannelOptions{}), nil
 			},
+		},
+		prepareBrowser: func(ctx context.Context, options Options) (*preparedBrowserImage, error) {
+			manager := newBrowserManager(options.RepoRoot, options.BrowserImageTag)
+			return manager.PrepareWithExpected(ctx, options.BrowserImageID)
+		},
+		startBrowser: func(ctx context.Context, prepared *preparedBrowserImage) (sharedBrowser, error) {
+			return newBrowserManager(opts.RepoRoot, opts.BrowserImageTag).Start(ctx, prepared)
 		},
 		env:                     defaultEnvOps(),
 		verificationClock:       realVerificationClock{},
@@ -297,7 +348,21 @@ func (deps suiteDeps) withDefaults(opts Options) suiteDeps {
 		deps.namespaceClientFactory = defaults.namespaceClientFactory
 	}
 	if deps.channels == nil {
-		deps.channels = defaults.channels
+		if deps.guiChannelFactory != nil {
+			guiFactory := deps.guiChannelFactory
+			deps.channels = map[string]channelFactory{
+				"CLI": defaults.channels["CLI"],
+				"GUI": guiFactory,
+			}
+		} else {
+			deps.channels = defaults.channels
+		}
+	}
+	if deps.prepareBrowser == nil {
+		deps.prepareBrowser = defaults.prepareBrowser
+	}
+	if deps.startBrowser == nil {
+		deps.startBrowser = defaults.startBrowser
 	}
 	if deps.env.Lookup == nil || deps.env.Set == nil || deps.env.Unset == nil {
 		deps.env = defaults.env
@@ -335,6 +400,19 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	return runSuite(ctx, opts, suiteDeps{})
 }
 
+func prepareSuitePreflight(opts Options) (Options, []*caseSpec, bool, error) {
+	normalized, err := normalizeSuiteOptions(opts)
+	if err != nil {
+		return Options{}, nil, false, err
+	}
+	deps := defaultSuiteDeps(normalized)
+	cases, err := preflightSuite(normalized, deps)
+	if err != nil {
+		return Options{}, nil, false, err
+	}
+	return normalized, cases, suiteHasGUICase(cases), nil
+}
+
 func runSuite(ctx context.Context, opts Options, deps suiteDeps) (Report, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -344,11 +422,55 @@ func runSuite(ctx context.Context, opts Options, deps suiteDeps) (Report, error)
 		return Report{}, err
 	}
 	opts = normalized
+	usesDefaultChannels := deps.channels == nil
 	deps = deps.withDefaults(opts)
 
-	cases, err := preflightSuite(opts, deps)
-	if err != nil {
-		return Report{}, err
+	var cases []*caseSpec
+	if usesDefaultChannels && opts.preflightCases != nil {
+		cases = opts.preflightCases
+	} else {
+		cases, err = preflightSuite(opts, deps)
+		if err != nil {
+			return Report{}, err
+		}
+	}
+
+	var shared sharedBrowser
+	sharedClosed := false
+	closeShared := func() error {
+		if sharedClosed {
+			return nil
+		}
+		sharedClosed = true
+		if shared == nil {
+			return nil
+		}
+		return shared.Close()
+	}
+	defer func() {
+		if !sharedClosed {
+			_ = closeShared()
+		}
+	}()
+
+	if usesDefaultChannels && suiteHasGUICase(cases) {
+		prepared := opts.preparedBrowser
+		if prepared == nil {
+			prepared, err = deps.prepareBrowser(ctx, opts)
+			if err != nil {
+				return Report{Errors: []string{"browser_setup_failed"}}, fmt.Errorf("browser setup failed: %w", err)
+			}
+		}
+		if prepared == nil {
+			return Report{Errors: []string{"browser_setup_failed"}}, errors.New("browser setup failed: browser image is not prepared")
+		}
+		shared, err = deps.startBrowser(ctx, prepared)
+		if err != nil {
+			return Report{Errors: []string{"browser_start_failed"}}, fmt.Errorf("browser start failed: %w", err)
+		}
+		if shared == nil {
+			return Report{Errors: []string{"browser_start_failed"}}, errors.New("browser start failed: shared browser is not initialized")
+		}
 	}
 
 	target, err := deps.openTarget(ctx, targetOptions{
@@ -372,10 +494,19 @@ func runSuite(ctx context.Context, opts Options, deps suiteDeps) (Report, error)
 			report.ManualDeleteHint = targetErr.ManualDeleteHint
 		}
 		report.Errors = appendReportError(report.Errors, "target_acquisition_failed")
-		return report, errors.New("target acquisition failed")
+		cleanupErr := closeShared()
+		if cleanupErr != nil {
+			report.Errors = appendReportError(report.Errors, "browser_cleanup_failed")
+		}
+		return report, joinBrowserCleanup(errors.New("target acquisition failed"), cleanupErr)
 	}
 	if target == nil || target.Snapshot == nil {
-		return Report{Errors: []string{"target_not_initialized"}}, errors.New("suite target was not initialized")
+		report := Report{Errors: []string{"target_not_initialized"}}
+		cleanupErr := closeShared()
+		if cleanupErr != nil {
+			report.Errors = appendReportError(report.Errors, "browser_cleanup_failed")
+		}
+		return report, joinBrowserCleanup(errors.New("suite target was not initialized"), cleanupErr)
 	}
 	report := Report{
 		Cluster: ClusterReport{
@@ -411,11 +542,18 @@ func runSuite(ctx context.Context, opts Options, deps suiteDeps) (Report, error)
 	if err != nil {
 		report.Errors = appendReportError(report.Errors, "suite_environment_pin_failed")
 		closeErr := closeTarget()
+		browserCloseErr := closeShared()
+		var errs []error
+		errs = append(errs, errors.New("suite environment pin failed"))
 		if closeErr != nil {
 			report.Errors = appendReportError(report.Errors, "suite_target_cleanup_failed")
-			return report, errors.New("suite environment pin and target cleanup failed")
+			errs = append(errs, errors.New("suite_target_cleanup_failed"))
 		}
-		return report, errors.New("suite environment pin failed")
+		if browserCloseErr != nil {
+			report.Errors = appendReportError(report.Errors, "browser_cleanup_failed")
+			errs = append(errs, browserCloseErr)
+		}
+		return report, errors.Join(errs...)
 	}
 	restored := false
 	defer func() {
@@ -429,6 +567,7 @@ func runSuite(ctx context.Context, opts Options, deps suiteDeps) (Report, error)
 		restoreErr := restore.restore()
 		restored = true
 		closeErr := closeTarget()
+		browserCloseErr := closeShared()
 		report.Errors = appendReportError(report.Errors, "namespace_client_setup_failed")
 		var errs []error
 		errs = append(errs, errors.New("namespace client setup failed"))
@@ -440,13 +579,18 @@ func runSuite(ctx context.Context, opts Options, deps suiteDeps) (Report, error)
 			report.Errors = appendReportError(report.Errors, "suite_target_cleanup_failed")
 			errs = append(errs, errors.New("suite_target_cleanup_failed"))
 		}
+		if browserCloseErr != nil {
+			report.Errors = appendReportError(report.Errors, "browser_cleanup_failed")
+			errs = append(errs, browserCloseErr)
+		}
 		report.Passed = false
 		return report, errors.Join(errs...)
 	}
 
-	examples, runErr := runScheduledCases(ctx, opts, deps, target, nsClient, cases)
+	examples, runErr := runScheduledCases(ctx, opts, deps, target, nsClient, shared, cases)
 	restoreErr := restore.restore()
 	restored = true
+	browserCloseErr := closeShared()
 	closeErr := closeTarget()
 	report.Examples = examples
 	failed := 0
@@ -461,10 +605,13 @@ func runSuite(ctx context.Context, opts Options, deps suiteDeps) (Report, error)
 	if restoreErr != nil {
 		report.Errors = appendReportError(report.Errors, "suite_environment_restore_failed")
 	}
+	if browserCloseErr != nil {
+		report.Errors = appendReportError(report.Errors, "browser_cleanup_failed")
+	}
 	if closeErr != nil {
 		report.Errors = appendReportError(report.Errors, "suite_target_cleanup_failed")
 	}
-	report.Passed = len(examples) > 0 && failed == 0 && runErr == nil && restoreErr == nil && closeErr == nil
+	report.Passed = len(examples) > 0 && failed == 0 && runErr == nil && restoreErr == nil && closeErr == nil && browserCloseErr == nil
 	var runErrs []error
 	if runErr != nil {
 		runErrs = append(runErrs, errors.New("suite_run_failed"))
@@ -475,10 +622,22 @@ func runSuite(ctx context.Context, opts Options, deps suiteDeps) (Report, error)
 	if restoreErr != nil {
 		runErrs = append(runErrs, errors.New("suite_environment_restore_failed"))
 	}
+	if browserCloseErr != nil {
+		runErrs = append(runErrs, browserCloseErr)
+	}
 	if closeErr != nil {
 		runErrs = append(runErrs, errors.New("suite_target_cleanup_failed"))
 	}
 	return report, errors.Join(runErrs...)
+}
+
+func suiteHasGUICase(cases []*caseSpec) bool {
+	for _, item := range cases {
+		if item != nil && item.Channel == "GUI" {
+			return true
+		}
+	}
+	return false
 }
 
 type outlineKey struct {
@@ -1481,7 +1640,7 @@ func isBrowserCase(spec *caseSpec) bool {
 	return spec != nil && spec.Channel == "GUI"
 }
 
-func runScheduledCases(ctx context.Context, opts Options, deps suiteDeps, target *suiteTarget, nsClient namespaceClient, cases []*caseSpec) ([]ExampleReport, error) {
+func runScheduledCases(ctx context.Context, opts Options, deps suiteDeps, target *suiteTarget, nsClient namespaceClient, shared sharedBrowser, cases []*caseSpec) ([]ExampleReport, error) {
 	states := make([]*caseExecState, len(cases))
 	results := make([]ExampleReport, len(cases))
 	byOutline := make(map[outlineKey][]*caseExecState)
@@ -1581,7 +1740,7 @@ func runScheduledCases(ctx context.Context, opts Options, deps suiteDeps, target
 			}
 			dispatchedAny = true
 			go func(scheduled *caseExecState) {
-				report := executeExample(ctx, opts, deps, target, nsClient, scheduled.spec)
+				report := executeExample(ctx, opts, deps, target, nsClient, shared, scheduled.spec)
 				doneCh <- &caseDone{state: scheduled, report: report}
 			}(state)
 		}
@@ -1647,7 +1806,7 @@ func sanitizeError(err error) string {
 	return sanitizeText(err.Error(), 512)
 }
 
-func executeExample(ctx context.Context, opts Options, deps suiteDeps, target *suiteTarget, nsClient namespaceClient, spec *caseSpec) ExampleReport {
+func executeExample(ctx context.Context, opts Options, deps suiteDeps, target *suiteTarget, nsClient namespaceClient, shared sharedBrowser, spec *caseSpec) ExampleReport {
 	report := baseExampleReport(spec)
 	if spec == nil || spec.Plan == nil {
 		report.Errors = appendReportError(report.Errors, "fixture_plan_missing")
@@ -1701,7 +1860,7 @@ func executeExample(ctx context.Context, opts Options, deps suiteDeps, target *s
 		Namespace:            spec.Namespace,
 		KubeconfigPath:       kubeconfigPath,
 		KubectlPath:          opts.KubectlPath,
-		BrowserPath:          opts.BrowserPath,
+		Browser:              shared,
 		RuntimeDir:           fixture.RuntimeDir,
 		CaptureStagingParent: captureStagingParent,
 		ArtifactDir:          opts.ArtifactDir,
