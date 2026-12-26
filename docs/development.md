@@ -472,13 +472,12 @@ verifies the prerequisites, creates one job-owned cluster, and runs
 `make test-e2e` in reuse-only mode with explicit concurrency `1`/`1`. The job's
 `make test-e2e` invocation builds, validates, and scans the derived container
 browser image before launching a browser or Example; a blocked scan leaves the
-job red without launching the browser or Examples. Every job step has an
-explicit `timeout-minutes` bound within the 30-minute job timeout (checkout 1,
-Go setup 2, mise setup 2, prerequisite verification 1, cluster creation 6,
-`make test-e2e` 12, artifact staging 1, artifact upload 2, and cluster deletion
-2), reserving nominal time for setup actions, the suite, artifact
-staging/upload, and teardown; runner overhead and cancellation handling mean
-this is a reserved budget rather than an absolute guarantee. The staging step writes the NUL-delimited artifact
+job red without launching the browser or Examples. The job keeps its 30-minute
+`timeout-minutes` budget; the `Create job-owned kind cluster` step has a
+6-minute `timeout-minutes` bound and the `Run E2E suite` step has a 20-minute
+`timeout-minutes` bound, while the remaining fast steps rely on the job
+timeout. Runner overhead and cancellation handling mean the reserved budget is
+not an absolute guarantee. The staging step writes the NUL-delimited artifact
 path list to a temporary file under `RUNNER_TEMP` outside the upload tree
 (removed on exit), fails the step when `find` fails, and copies only regular
 allowlisted files while rejecting symlinks. The job stages and uploads
@@ -626,11 +625,11 @@ scan exits before browser launch and Example execution while teardown still
 attempts to remove the job-owned cluster. Default-channel CLI-only suites skip
 browser prerequisites and provisioning after feature discovery/validation. The
 job stages and uploads allowlisted artifacts before a final `if: always()`
-delete step. Every step has an explicit `timeout-minutes` bound within the
-30-minute job timeout, reserving nominal time for setup actions, artifact
-staging/upload, and the final cluster deletion; runner overhead and
-cancellation handling make this a reserved budget rather than an absolute
-guarantee. The staging step writes the
+delete step. The job keeps its 30-minute timeout; `Create job-owned kind
+cluster` has a 6-minute step timeout and `Run E2E suite` has a 20-minute step
+timeout, while the remaining fast steps rely on the job timeout. Runner
+overhead and cancellation handling mean this is a reserved budget rather than
+an absolute guarantee. The staging step writes the
 `find -P` NUL-delimited path list to a temporary file under `RUNNER_TEMP`
 outside the upload tree (removed on exit) so a `find` failure fails the step
 under `set -e`, then copies only regular allowlisted files into the private

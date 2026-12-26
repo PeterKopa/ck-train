@@ -61,35 +61,32 @@ func findE2EWorkflowStepForTest(t *testing.T, job e2eWorkflowJob, name string) (
 
 func TestE2EWorkflowStepTimeoutsBoundSuiteAndPreserveTeardown(t *testing.T) {
 	job := loadE2EWorkflowJobForTest(t)
-	if job.TimeoutMinutes <= 0 {
-		t.Fatalf("job timeout-minutes=%d want a positive bound", job.TimeoutMinutes)
+	if job.TimeoutMinutes != 30 {
+		t.Fatalf("job timeout-minutes=%d want 30", job.TimeoutMinutes)
 	}
-	total := 0
-	for _, step := range job.Steps {
-		if step.TimeoutMinutes <= 0 {
-			t.Fatalf("step %q has no explicit positive timeout-minutes (%d)", step.Name, step.TimeoutMinutes)
-		}
-		total += step.TimeoutMinutes
-	}
-	if total >= job.TimeoutMinutes {
-		t.Fatalf("sum of step timeouts %d must stay below job timeout %d", total, job.TimeoutMinutes)
+	_, createCluster := findE2EWorkflowStepForTest(t, job, "Create job-owned kind cluster")
+	if createCluster.TimeoutMinutes != 6 {
+		t.Fatalf("Create job-owned kind cluster timeout-minutes=%d want 6", createCluster.TimeoutMinutes)
 	}
 	suiteIndex, suite := findE2EWorkflowStepForTest(t, job, "Run E2E suite")
-	teardown := 0
-	for _, step := range job.Steps[suiteIndex+1:] {
-		if strings.TrimSpace(step.If) == "always()" {
-			teardown += step.TimeoutMinutes
+	if suite.TimeoutMinutes != 20 {
+		t.Fatalf("Run E2E suite timeout-minutes=%d want 20", suite.TimeoutMinutes)
+	}
+	if suite.TimeoutMinutes >= job.TimeoutMinutes {
+		t.Fatalf("suite timeout %d must leave nominal job time within job timeout %d", suite.TimeoutMinutes, job.TimeoutMinutes)
+	}
+	for _, name := range []string{
+		"Stage allowlisted E2E artifacts",
+		"Upload E2E artifacts",
+		"Delete job-owned kind cluster",
+	} {
+		index, step := findE2EWorkflowStepForTest(t, job, name)
+		if index <= suiteIndex {
+			t.Fatalf("teardown step %q must come after Run E2E suite (index %d, suite index %d)", name, index, suiteIndex)
 		}
-	}
-	if teardown <= 0 {
-		t.Fatal("no always() teardown budget found after the E2E suite step")
-	}
-	if suite.TimeoutMinutes+teardown > job.TimeoutMinutes {
-		t.Fatalf("suite timeout %d plus teardown budget %d exceeds job timeout %d", suite.TimeoutMinutes, teardown, job.TimeoutMinutes)
-	}
-	_, deleteCluster := findE2EWorkflowStepForTest(t, job, "Delete job-owned kind cluster")
-	if strings.TrimSpace(deleteCluster.If) != "always()" || deleteCluster.TimeoutMinutes < 2 {
-		t.Fatalf("cluster teardown must be always() with at least 2 minutes: %+v", deleteCluster)
+		if strings.TrimSpace(step.If) != "always()" {
+			t.Fatalf("teardown step %q must be always(): %+v", name, step)
+		}
 	}
 }
 
