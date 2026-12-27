@@ -175,23 +175,19 @@ func TestLocalizedChallengeAPI(t *testing.T) {
 }
 
 func TestPreferenceCookieTransport(t *testing.T) {
-	for _, tc := range []struct {
-		origin string
-		secure bool
-	}{
-		{"http://127.0.0.1:8080", false},
-		{"http://localhost:8080", false},
-		{"http://[::1]:8080", false},
-		{"https://localhost", true},
-		{"http://example.org", true},
+	for _, origin := range []string{
+		"http://127.0.0.1:8080",
+		"http://localhost:8080",
+		"http://[::1]:8080",
+		"https://localhost",
 	} {
-		r := httptest.NewRequest("GET", tc.origin+"/challenges?lang=de", nil)
+		r := httptest.NewRequest("GET", origin+"/challenges?lang=de", nil)
 		w := httptest.NewRecorder()
 		s := Server{}
 		s.requestLocale(w, r)
 		cookies := w.Result().Cookies()
-		if len(cookies) != 1 || cookies[0].Secure != tc.secure || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteLaxMode {
-			t.Errorf("%s unexpected cookie attributes: %s", tc.origin, w.Header().Get("Set-Cookie"))
+		if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteLaxMode {
+			t.Errorf("%s missing Secure, HttpOnly or SameSite=Lax: %s", origin, w.Header().Get("Set-Cookie"))
 		}
 	}
 }

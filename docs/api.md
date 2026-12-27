@@ -112,9 +112,11 @@ The server chooses the first enabled language in this order.
 The application supports German and English. Go callers can restrict
 `Config.EnabledLocales` to English. English is always enabled.
 Only a valid explicit choice on a page GET sets the one-year, site-wide,
-HTTP-only, SameSite=Lax cookie. The Secure flag is set except on plain HTTP loopback connections. An unsupported
-choice leaves the cookie unchanged. Localized responses use `Content-Language`
-and vary by cookie and browser language.
+HTTP-only, SameSite=Lax cookie. The cookie always carries the Secure flag;
+the supported browsers (Chrome, Firefox, Edge and Safari 27 and newer) accept
+Secure cookies on plain-HTTP loopback, so the choice persists there too. An
+unsupported choice leaves the cookie unchanged. Localized responses use
+`Content-Language` and vary by cookie and browser language.
 
 Switching reloads the same page. This opens a fresh terminal on a detail
 page, removes temporary terminal files and preserves the challenge ID,

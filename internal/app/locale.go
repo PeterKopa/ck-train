@@ -56,15 +56,7 @@ func (s *Server) requestLocale(w http.ResponseWriter, r *http.Request) localeCho
 	case slices.Contains(enabled, explicit):
 		selected = explicit
 		if r.Method == http.MethodGet && (r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/challenges")) {
-			cookie := preferenceCookie(selected) //nolint:gosec // Secure is relaxed on purpose for plain-HTTP loopback; see the note below.
-			// CK-Train serves plain HTTP on loopback, where browsers such as Safari
-			// drop Secure cookies. Only this non-sensitive language preference
-			// may be persisted there without TLS.
-			host, _ := splitHostPortWithDefault(r.Host, requestScheme(r))
-			if r.TLS == nil && isLoopbackHost(host) {
-				cookie.Secure = false
-			}
-			http.SetCookie(w, cookie)
+			http.SetCookie(w, preferenceCookie(selected))
 		}
 	case err == nil && slices.Contains(enabled, cookie.Value):
 		selected = cookie.Value
