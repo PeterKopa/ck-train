@@ -13,6 +13,13 @@ import (
 
 const languageCookie = "cktrain_lang"
 
+func preferenceCookie(locale string) *http.Cookie {
+	return &http.Cookie{
+		Name: languageCookie, Value: locale, Path: "/", MaxAge: 365 * 24 * 60 * 60,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	}
+}
+
 func translate(locale, english, german string) string {
 	if locale == "de" {
 		return german
@@ -49,8 +56,14 @@ func (s *Server) requestLocale(w http.ResponseWriter, r *http.Request) localeCho
 	case slices.Contains(enabled, explicit):
 		selected = explicit
 		if r.Method == http.MethodGet && (r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/challenges")) {
-			http.SetCookie(w, &http.Cookie{Name: languageCookie, Value: selected, Path: "/", MaxAge: 365 * 24 * 60 * 60,
-				HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil})
+			cookie := preferenceCookie(selected)
+			// CK-Train serves plain HTTP on loopback. Only this non-sensitive
+			// language preference may be persisted there without TLS.
+			host, _ := splitHostPortWithDefault(r.Host, requestScheme(r))
+			if r.TLS == nil && isLoopbackHost(host) {
+				cookie.Secure = false
+			}
+			http.SetCookie(w, cookie)
 		}
 	case err == nil && slices.Contains(enabled, cookie.Value):
 		selected = cookie.Value

@@ -112,7 +112,7 @@ The server chooses the first enabled language in this order.
 The application supports German and English. Go callers can restrict
 `Config.EnabledLocales` to English. English is always enabled.
 Only a valid explicit choice on a page GET sets the one-year, site-wide,
-HTTP-only, SameSite=Lax cookie. HTTPS adds the Secure flag. An unsupported
+HTTP-only, SameSite=Lax cookie. The Secure flag is set except on plain HTTP loopback connections. An unsupported
 choice leaves the cookie unchanged. Localized responses use `Content-Language`
 and vary by cookie and browser language.
 

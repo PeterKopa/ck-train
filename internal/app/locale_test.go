@@ -33,7 +33,7 @@ func TestRequestLocale(t *testing.T) {
 			r := httptest.NewRequest("GET", "/challenges?lang="+tc.query, nil)
 			r.Header.Set("Accept-Language", tc.browser)
 			if tc.cookie != "" {
-				r.AddCookie(&http.Cookie{Name: languageCookie, Value: tc.cookie})
+				r.AddCookie(preferenceCookie(tc.cookie))
 			}
 			w := httptest.NewRecorder()
 			got := s.requestLocale(w, r)
@@ -148,7 +148,7 @@ func TestLocalizedChallengeAPI(t *testing.T) {
 			if endpoint == "verify" {
 				method = "POST"
 			}
-			w := languageRequest(h, method, "/api/challenges/basic-workload/"+endpoint, "de", &http.Cookie{Name: languageCookie, Value: locale})
+			w := languageRequest(h, method, "/api/challenges/basic-workload/"+endpoint, "de", preferenceCookie(locale))
 			var payload struct {
 				Title, Content, Explanation string
 				Results                     []progress.CheckResult
@@ -170,6 +170,28 @@ func TestLocalizedChallengeAPI(t *testing.T) {
 					t.Fatalf("results: %s", w.Body.String())
 				}
 			}
+		}
+	}
+}
+
+func TestPreferenceCookieTransport(t *testing.T) {
+	for _, tc := range []struct {
+		origin string
+		secure bool
+	}{
+		{"http://127.0.0.1:8080", false},
+		{"http://localhost:8080", false},
+		{"http://[::1]:8080", false},
+		{"https://localhost", true},
+		{"http://example.org", true},
+	} {
+		r := httptest.NewRequest("GET", tc.origin+"/challenges?lang=de", nil)
+		w := httptest.NewRecorder()
+		s := Server{}
+		s.requestLocale(w, r)
+		cookies := w.Result().Cookies()
+		if len(cookies) != 1 || cookies[0].Secure != tc.secure || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteLaxMode {
+			t.Errorf("%s unexpected cookie attributes: %s", tc.origin, w.Header().Get("Set-Cookie"))
 		}
 	}
 }
