@@ -1,0 +1,179 @@
+name: E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      e2e_capture:
+        description: "Upload successful E2E screenshots and artifacts"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CKTRAIN_KIND_CLUSTER: ck-train-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup mise
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          minimum_release_age: 7d
+          install: true
+          install_args: "kubectl kind vim aqua:aquasecurity/trivy"
+
+      - name: Verify E2E prerequisites
+        run: |
+          set -euo pipefail
+          trivy --version
+          command -v kubectl
+          command -v kind
+          command -v vim
+
+      - name: Create job-owned kind cluster
+        timeout-minutes: 6
+        env:
+          KUBECONFIG: ${{ runner.temp }}/kubeconfig
+        run: |
+          set -euo pipefail
+          declarations="$(grep -nE '^[[:space:]]*(export[[:space:]]+)?KIND_NODE_IMAGE[[:space:]]*=' .devcontainer/post-create.sh || true)"
+          declaration_count="$(printf '%s\n' "${declarations}" | awk 'NF { count++ } END { print count + 0 }')"
+          if [ "${declaration_count}" -ne 1 ]; then
+            echo "Expected exactly one KIND_NODE_IMAGE declaration in .devcontainer/post-create.sh, found ${declaration_count}" >&2
+            exit 1
+          fi
+          declaration_line="${declarations#*:}"
+          trimmed="$(printf '%s' "${declaration_line}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if ! [[ "${trimmed}" =~ ^export[[:space:]]+KIND_NODE_IMAGE=\"(kindest/node:v[0-9]+\.[0-9]+\.[0-9]+)\"$ ]]; then
+            echo "Malformed KIND_NODE_IMAGE declaration in .devcontainer/post-create.sh" >&2
+            exit 1
+          fi
+          kind_node_image="${BASH_REMATCH[1]}"
+          echo "Using kind node image: ${kind_node_image}"
+          kind create cluster --name "${CKTRAIN_KIND_CLUSTER}" \
+            --config .devcontainer/kindconfig.yaml \
+            --image "${kind_node_image}" \
+            --kubeconfig "${KUBECONFIG}" \
+            --wait 120s
+          kubectl --kubeconfig "${KUBECONFIG}" wait --for=condition=Ready nodes --all --timeout=120s
+
+      - name: Run E2E suite
+        timeout-minutes: 20
+        env:
+          KUBECONFIG: ${{ runner.temp }}/kubeconfig
+          E2E_ARTIFACT_DIR: ${{ runner.temp }}/e2e-artifacts
+          CKTRAIN_E2E_REUSE_ONLY: "1"
+          E2E_CONCURRENCY: "1"
+          E2E_BROWSER_CONCURRENCY: "1"
+          E2E_SCREENSHOTS: ${{ inputs.e2e_capture && 'always' || 'on-failure' }}
+          E2E_VIDEO: "off"
+        run: make test-e2e
+
+      - name: Stage allowlisted E2E artifacts
+        if: always()
+        env:
+          E2E_ARTIFACT_DIR: ${{ runner.temp }}/e2e-artifacts
+        run: |
+          set -euo pipefail
+          artifact_dir="${E2E_ARTIFACT_DIR:-${RUNNER_TEMP}/e2e-artifacts}"
+          upload_dir="${RUNNER_TEMP}/e2e-upload"
+          staging_dir="${RUNNER_TEMP}/e2e-upload-staging"
+          rm -rf "${upload_dir}" "${staging_dir}"
+          mkdir -p "${staging_dir}"
+          chmod 700 "${staging_dir}"
+          list_file="$(mktemp "${RUNNER_TEMP}/e2e-artifact-list.XXXXXX")"
+          trap 'rm -rf "${staging_dir}"; rm -f "${list_file}"' EXIT
+          if [ -L "${artifact_dir}" ]; then
+            echo "Refusing symlinked E2E artifact directory" >&2
+            exit 1
+          fi
+          if [ -e "${artifact_dir}" ] && [ ! -d "${artifact_dir}" ]; then
+            echo "E2E artifact path is not a directory: ${artifact_dir}" >&2
+            exit 1
+          fi
+          if [ -d "${artifact_dir}" ]; then
+            find -P "${artifact_dir}" -mindepth 1 -print0 > "${list_file}"
+            while IFS= read -r -d '' path; do
+              relative="${path#"${artifact_dir}/"}"
+              if [ -L "${path}" ]; then
+                echo "Refusing symlink in E2E artifact directory: ${relative}" >&2
+                exit 1
+              fi
+              if [ ! -f "${path}" ]; then
+                continue
+              fi
+              base="${path##*/}"
+              case "${base}" in
+                transcript.txt|verification.json|video-frames.zip) ;;
+                ready-terminal.png|ready-status.png|ready-results.png|ready-viewport.png|verified-terminal.png|verified-status.png|verified-results.png|verified-viewport.png|failure-terminal.png|failure-status.png|failure-results.png|failure-viewport.png) ;;
+                *) continue ;;
+              esac
+              mkdir -p "${staging_dir}/$(dirname "${relative}")"
+              cp -- "${path}" "${staging_dir}/${relative}"
+              chmod 600 "${staging_dir}/${relative}"
+            done < "${list_file}"
+          fi
+          mv "${staging_dir}" "${upload_dir}"
+
+      - name: Upload E2E artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/e2e-upload
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Delete job-owned kind cluster
+        if: always()
+        env:
+          KUBECONFIG: ${{ runner.temp }}/kubeconfig
+        run: |
+          set -euo pipefail
+          expected="ck-train-e2e-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cluster="${CKTRAIN_KIND_CLUSTER:-}"
+          echo "[e2e] teardown attempt: cluster=${cluster}"
+          if [ -z "${cluster}" ] || [ "${cluster}" != "${expected}" ]; then
+            echo "[e2e] refusing to delete cluster that is not job-owned (expected ${expected})" >&2
+            exit 1
+          fi
+          delete_status=0
+          if ! kind delete cluster --name "${cluster}"; then
+            delete_status=1
+            echo "[e2e] kind delete cluster failed for ${cluster}; verifying cluster absence" >&2
+          fi
+          if ! remaining="$(kind get clusters 2>/dev/null)"; then
+            echo "[e2e] teardown verification failed: kind get clusters did not complete" >&2
+            exit 1
+          fi
+          if grep -Fxq -- "${cluster}" <<< "${remaining}"; then
+            echo "[e2e] cluster still present after teardown: ${cluster}" >&2
+            exit 1
+          fi
+          if [ "${delete_status}" -ne 0 ]; then
+            echo "[e2e] delete reported failure but cluster is confirmed absent; cleanup resolved: ${cluster}"
+          else
+            echo "[e2e] teardown verified absent: ${cluster}"
+          fi
