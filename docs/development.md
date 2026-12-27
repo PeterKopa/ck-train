@@ -517,9 +517,9 @@ exercise and saved progress stay untouched.
 
 ### E2E playability suite
 
-The opt-in E2E suite lives in `internal/e2e` and drives the shipped
-`challenges/basic-workload` challenge through the same ordered commands on the
-CLI and browser channels. The shipped feature is
+The opt-in E2E suite lives in `internal/e2e` and drives each challenge
+through the same ordered commands on the CLI and browser channels.
+For example, see
 `internal/e2e/features/playability/basic-workload.feature`: one
 `@paired-playability` outline has one `CLI` row and one `GUI` row with the same
 command table. Feature discovery walks `internal/e2e/features/` recursively;
@@ -895,7 +895,8 @@ ck-train/
 │   ├── kube/             # kubectl runner, verifier, cluster manager
 │   └── progress/         # Local progress persistence
 ├── challenges/           # Challenge content packages
-│   └── basic-workload/
+│   ├── basic-workload/
+│   └── broken-deployment/
 ├── docs/                 # This documentation
 ├── scripts/              # Helper scripts
 ├── Tiltfile              # Tilt configuration
