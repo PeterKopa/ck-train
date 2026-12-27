@@ -667,12 +667,12 @@ func TestPlanFixtureLocalizedText(t *testing.T) {
 	content := readFileString(t, path)
 	for _, pair := range [][2]string{
 		{"  difficulty:", "  titleI18n: {en: 'Task exam-basic', de: 'Übung exam-basic'}\n  difficulty:"},
-		{"  instructions:", "  summaryI18n: {en: 'Use exam-basic'}\n  instructionsI18n: {de: ['Öffne exam-basic', 'Prüfe exam-basic']}\n  instructions:"},
-		{"      file: hints/", "      titleI18n: {de: 'Tipp exam-basic'}\n      textI18n: {en: 'Inspect exam-basic'}\n      file: hints/"},
-		{"  solution:\n", "  solution:\n    explanationI18n: {en: 'Apply in exam-basic'}\n"},
-		{"      resource:", "      messageI18n: {de: 'Namespace exam-basic existiert'}\n      resource:"},
+		{"  instructions:", "  summaryI18n: {en: 'Use exam-basic', de: 'Nutze exam-basic'}\n  instructionsI18n: {en: ['Use exam-basic'], de: ['Öffne exam-basic', 'Prüfe exam-basic']}\n  instructions:"},
+		{"      file: hints/", "      titleI18n: {en: 'Hint exam-basic', de: 'Tipp exam-basic'}\n      textI18n: {en: 'Inspect exam-basic', de: 'Prüfe exam-basic'}\n      file: hints/"},
+		{"  solution:\n", "  solution:\n    explanationI18n: {en: 'Apply in exam-basic', de: 'In exam-basic anwenden'}\n"},
+		{"      resource:", "      messageI18n: {en: 'Check exam-basic', de: 'Namespace exam-basic existiert'}\n      resource:"},
 	} {
-		content = strings.Replace(content, pair[0], pair[1], 1)
+		content = strings.ReplaceAll(content, pair[0], pair[1])
 	}
 	overwriteFile(t, path, content)
 	const ns = "ck-train-e2e-localized"
