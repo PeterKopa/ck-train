@@ -166,6 +166,7 @@ The intended workflow is data-driven:
 2. Write `challenge.yaml` with metadata and checks.
 3. Add setup manifests, hints, and a reference solution.
 4. Start the app and verify the new challenge in the UI.
+5. Include a [GoDog E2E test](docs/development.md#adding-a-new-challenge) for every new scenario and run `make test-e2e` for CLI and GUI.
 
 As long as the task can be described with existing check types, no Go code changes are required.
 

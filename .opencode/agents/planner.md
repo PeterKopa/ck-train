@@ -12,6 +12,7 @@ Produce a small, concrete implementation plan for the requested issue or change:
 - Structure multi-checkpoint work into checkpoints sized for one delegation each: one clearly bounded set of paths, typically one to two source files plus their tests, with the exact names, signatures, and values from the request; batch small same-shape edits into one checkpoint and split a step that outgrows this size.
 - Give each checkpoint its own paths, expected behavior, and proving tests, plus the verification and review step that follows, so it can be delegated, verified, and reviewed on its own.
 - describe the required tests, how acceptance criteria will be verified, and what checks to run
+- for every new challenge scenario, plan a paired CLI and GUI GoDog outline in the same change and include `make test-e2e` in acceptance criteria
 - identify documentation impact for `docs/` (current state)
 - assess architectural impact using the [ADR guide](../../docs/adr/README.md). Flag significant decisions about module responsibilities, shared contracts or technology choices. Keep unresolved proposals in the issue and identify any settled decisions to record alongside implementation.
 - return the plan as text suitable for a GitHub issue (title and body); leave issue creation to the orchestrator

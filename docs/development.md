@@ -937,7 +937,18 @@ ck-train/
 4. Restart the server (or let Tilt pick up the change). The new challenge
    appears automatically in the list view.
 
-No Go code changes are required to add a challenge.
+5. Include a GoDog E2E test for every new scenario in the same change. Follow
+   [basic-workload.feature](../internal/e2e/features/playability/basic-workload.feature)
+   under `internal/e2e/features/playability/`. Use one `@paired-playability`
+   Scenario Outline per solution path with exactly one CLI and one GUI example.
+   Start each independently, list the checks that pass before solving, run the
+   same ordered commands in both channels and verify that all checks pass.
+
+6. Run `go test ./...` to check that each challenge ID has a paired test.
+   Run `make test-e2e` in the devcontainer to confirm both channels can solve
+   every scenario. See the [E2E setup](#e2e-playability-suite) for details.
+
+Challenges that reuse existing checks and supported fixtures require no Go changes.
 
 ---
 

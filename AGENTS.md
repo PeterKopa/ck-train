@@ -42,6 +42,7 @@ The Go HTTP server (`internal/app`) loads challenges from `challenges/` on start
 ## Testing Requirements
 
 - Add automated tests for new features and regression tests for bug fixes where applicable.
+- Include a GoDog E2E test for every new challenge scenario in the same change. Follow the [playability guide](docs/development.md#adding-a-new-challenge) and confirm both CLI and GUI pass with `make test-e2e`.
 - Exercise each new Kubernetes verifier check through `Verify` using the shared `client-go/dynamic/fake` helpers, static RESTMapper and reusable fixtures in `internal/kube/verifier_verify_test.go`. Cover success, mismatches, missing resources and API errors.
 - Keep `go test ./...` independent of a live cluster. Run live Kubernetes tests separately in the devcontainer.
 - Run `go test ./...` before completing a change. Report the results and relevant coverage changes.
