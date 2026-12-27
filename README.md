@@ -166,6 +166,7 @@ The intended workflow is data-driven:
 2. Write `challenge.yaml` with metadata and checks.
 3. Add setup manifests, hints, and a reference solution.
 4. Start the app and verify the new challenge in the UI.
+5. Include a [GoDog E2E test](docs/development.md#adding-a-new-challenge) for every new scenario and run `make test-e2e` for CLI and GUI.
 
 As long as the task can be described with existing check types, no Go code changes are required.
 
@@ -190,6 +191,7 @@ The current MVP already includes:
 | Document | Description |
 |----------|-------------|
 | [docs/architecture.md](docs/architecture.md) | System architecture, module overview, data flow |
+| [Architecture decisions](docs/adr/README.md) | Reasons and trade-offs behind key design choices |
 | [docs/api.md](docs/api.md) | Full HTTP API reference |
 | [docs/challenge-format.md](docs/challenge-format.md) | Challenge YAML schema and check type reference |
 | [docs/development.md](docs/development.md) | Dev setup, workflow, extending the verifier |

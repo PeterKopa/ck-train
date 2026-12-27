@@ -177,14 +177,13 @@ func liveCleanupRetainedNamespaces(t *testing.T, repo string, reuseOnly bool, re
 }
 
 func TestDeriveParallelGUIFeaturesFromShippedRecipe(t *testing.T) {
-	repo := repoRootForTest(t)
-	shippedFeaturesDir := filepath.Join(repo, "internal", "e2e", "features")
+	shippedFeaturesDir := basicWorkloadFeatures(t)
 	shippedPath := filepath.Join(shippedFeaturesDir, "playability", "basic-workload.feature")
 	shipped, err := os.ReadFile(shippedPath) //nolint:gosec // repository fixture path in test.
 	if err != nil {
 		t.Fatal(err)
 	}
-	shippedCases, err := discoverFeatureCasesFromPaths(shippedFeaturesDir, []string{"."})
+	shippedCases, err := discoverFeatureCases(shippedFeaturesDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +276,9 @@ func TestLivePlayability(t *testing.T) {
 	if len(challenge.Spec.Checks) != 9 {
 		t.Fatalf("basic-workload checks=%d want 9", len(challenge.Spec.Checks))
 	}
-	featuresDir := opts.FeaturesDir
+	// This evidence run checks the nine basic-workload checks and namespace reuse.
+	// make test-e2e runs the entire catalogue.
+	featuresDir := basicWorkloadFeatures(t)
 	shippedCases, err := discoverFeatureCasesFromPaths(featuresDir, []string{"."})
 	if err != nil {
 		t.Fatal(err)

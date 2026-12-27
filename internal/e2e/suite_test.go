@@ -432,12 +432,51 @@ func suiteTestDeps(t *testing.T, rec *suiteRecorder, backend *scriptedNamespaceB
 	}
 }
 
+func TestEveryChallengeHasPairedPlayability(t *testing.T) {
+	root := repoRootForTest(t)
+	opts := Options{RepoRoot: root, RunID: "coverage", ArtifactDir: t.TempDir()}
+	opts, cases, _, err := prepareSuitePreflight(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := challenges.LoadDir(opts.ChallengesDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	covered := make(map[string]bool)
+	for _, item := range cases {
+		if !strings.HasPrefix(item.FeatureURI, "playability/") {
+			continue
+		}
+		if !item.Paired || !item.HasBaseline || len(item.BaselineIDs) >= len(item.ExpectedChecks) || len(item.Commands) == 0 || !item.HasVerifyStep {
+			t.Errorf("%s:%d requires @paired-playability, an unsolved baseline, commands and final verification", item.FeatureURI, item.OutlineKey.Line)
+			continue
+		}
+		covered[item.ChallengeID] = true
+	}
+	for _, challenge := range registry.List() {
+		if !covered[challenge.Metadata.ID] {
+			t.Errorf("challenge %q needs a GoDog CLI/GUI scenario under internal/e2e/features/playability/", challenge.Metadata.ID)
+		}
+	}
+}
+
+func basicWorkloadFeatures(t *testing.T) string {
+	t.Helper()
+	const recipe = "playability/basic-workload.feature"
+	content, err := os.ReadFile("features/" + recipe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return writeFeatureTree(t, map[string]string{recipe: string(content)})
+}
+
 func repoSuiteOptions(t *testing.T, runID string) Options {
 	t.Helper()
 	root := repoRootForTest(t)
 	return Options{
 		RepoRoot:           root,
-		FeaturesDir:        filepath.Join(root, "internal", "e2e", "features"),
+		FeaturesDir:        basicWorkloadFeatures(t),
 		ChallengesDir:      filepath.Join(root, "challenges"),
 		ArtifactDir:        t.TempDir(),
 		Concurrency:        1,
@@ -566,8 +605,8 @@ const syntheticFeatureContent = `Feature: Synthetic playability
 
 func TestSuiteShippedFeatureDefaultSequentialSameNameNewUID(t *testing.T) {
 	repo := repoRootForTest(t)
-	featuresDir := filepath.Join(repo, "internal", "e2e", "features")
-	shippedCases, err := discoverFeatureCasesFromPaths(featuresDir, []string{"."})
+	opts := repoSuiteOptions(t, "ship1")
+	shippedCases, err := discoverFeatureCases(opts.FeaturesDir)
 	if err != nil {
 		t.Fatalf("discover shipped feature: %v", err)
 	}
@@ -591,7 +630,6 @@ func TestSuiteShippedFeatureDefaultSequentialSameNameNewUID(t *testing.T) {
 		return nil
 	}
 	backend := newScriptedNamespaceBackend(rec)
-	opts := repoSuiteOptions(t, "ship1")
 	report, err := runSuite(context.Background(), opts, suiteTestDeps(t, rec, backend, env))
 	if err != nil {
 		t.Fatalf("runSuite: %v", err)
@@ -951,8 +989,7 @@ func TestSuiteRepeatedTitlesAndMultipleExamplesBlocks(t *testing.T) {
 }
 
 func TestSuiteDiscoveryDeduplicatesPathsByURI(t *testing.T) {
-	repo := repoRootForTest(t)
-	featuresDir := filepath.Join(repo, "internal", "e2e", "features")
+	featuresDir := basicWorkloadFeatures(t)
 	cases, err := discoverFeatureCasesFromPaths(featuresDir, []string{".", ".", "playability/basic-workload.feature"})
 	if err != nil {
 		t.Fatalf("discover: %v", err)
