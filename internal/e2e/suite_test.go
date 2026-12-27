@@ -463,9 +463,8 @@ func TestEveryChallengeHasPairedPlayability(t *testing.T) {
 
 func basicWorkloadFeatures(t *testing.T) string {
 	t.Helper()
-	root := repoRootForTest(t)
 	const recipe = "playability/basic-workload.feature"
-	content, err := os.ReadFile(filepath.Join(root, "internal", "e2e", "features", recipe))
+	content, err := os.ReadFile("features/" + recipe)
 	if err != nil {
 		t.Fatal(err)
 	}
