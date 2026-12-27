@@ -999,6 +999,39 @@ func namespaceObjectFromNode(root *yaml.Node, namespace string) (*unstructured.U
 	return &unstructured.Unstructured{Object: object}, nil
 }
 
+func remapTranslations(parent *yaml.Node, path, oldNamespace, newNamespace string, fields ...string) error {
+	entries, err := mappingEntries(parent, path)
+	if err != nil {
+		return err
+	}
+	for _, field := range fields {
+		node, ok := entries[field]
+		if !ok {
+			continue
+		}
+		translations, err := mappingEntries(node, path+"."+field)
+		if err != nil {
+			return err
+		}
+		for locale, text := range translations {
+			location := path + "." + field + "." + locale
+			if field == "instructionsI18n" {
+				if text.Kind != yaml.SequenceNode {
+					return fmt.Errorf("%s must be a list", location)
+				}
+				for i, step := range text.Content {
+					if err := remapTextNode(step, fmt.Sprintf("%s[%d]", location, i), oldNamespace, newNamespace); err != nil {
+						return err
+					}
+				}
+			} else if err := remapTextNode(text, location, oldNamespace, newNamespace); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func remapChallengeDocument(node *yaml.Node, opts fixtureOptions, oldNamespace string, remappedScalars map[*yaml.Node]struct{}) error {
 	root := node
 	if node.Kind == yaml.DocumentNode {
@@ -1015,6 +1048,9 @@ func remapChallengeDocument(node *yaml.Node, opts fixtureOptions, oldNamespace s
 		return fmt.Errorf("metadata.id %q does not match %q", metadataID, opts.ChallengeID)
 	}
 	if metadataNode, err := mappingField(root, "challenge", "metadata"); err == nil {
+		if err := remapTranslations(metadataNode, "metadata", oldNamespace, opts.Namespace, "titleI18n"); err != nil {
+			return err
+		}
 		if entries, err := mappingEntries(metadataNode, "metadata"); err == nil {
 			if titleNode, ok := entries["title"]; ok {
 				if err := remapTextNode(titleNode, "metadata.title", oldNamespace, opts.Namespace); err != nil {
@@ -1026,6 +1062,9 @@ func remapChallengeDocument(node *yaml.Node, opts fixtureOptions, oldNamespace s
 
 	spec, err := mappingField(root, "challenge", "spec")
 	if err != nil {
+		return err
+	}
+	if err := remapTranslations(spec, "spec", oldNamespace, opts.Namespace, "summaryI18n", "instructionsI18n"); err != nil {
 		return err
 	}
 	summaryNode, hasSummary, err := optionalMappingField(spec, "spec", "summary")
@@ -1062,6 +1101,9 @@ func remapChallengeDocument(node *yaml.Node, opts fixtureOptions, oldNamespace s
 			return errors.New("spec.hints must be a list")
 		}
 		for index, hint := range hintsNode.Content {
+			if err := remapTranslations(hint, fmt.Sprintf("spec.hints[%d]", index), oldNamespace, opts.Namespace, "titleI18n", "textI18n"); err != nil {
+				return err
+			}
 			entries, err := mappingEntries(hint, fmt.Sprintf("spec.hints[%d]", index))
 			if err != nil {
 				return err
@@ -1072,6 +1114,14 @@ func remapChallengeDocument(node *yaml.Node, opts fixtureOptions, oldNamespace s
 				}
 			}
 		}
+	}
+
+	solution, err := mappingField(spec, "spec", "solution")
+	if err != nil {
+		return err
+	}
+	if err := remapTranslations(solution, "spec.solution", oldNamespace, opts.Namespace, "explanationI18n"); err != nil {
+		return err
 	}
 
 	checksNode, err := mappingField(spec, "spec", "checks")
@@ -1085,6 +1135,9 @@ func remapChallengeDocument(node *yaml.Node, opts fixtureOptions, oldNamespace s
 		path := fmt.Sprintf("spec.checks[%d]", index)
 		entries, err := mappingEntries(check, path)
 		if err != nil {
+			return err
+		}
+		if err := remapTranslations(check, path, oldNamespace, opts.Namespace, "messageI18n"); err != nil {
 			return err
 		}
 		ignoredCheckScalars := make(map[*yaml.Node]struct{}, 2)

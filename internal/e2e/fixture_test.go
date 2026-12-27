@@ -659,3 +659,43 @@ func TestMaterializeRejectsUnsafeDestination(t *testing.T) {
 		t.Fatal("expected unsafe destination rejection")
 	}
 }
+
+func TestPlanFixtureLocalizedText(t *testing.T) {
+	const id = "basic-workload"
+	root := copyShippedChallenge(t, id)
+	path := filepath.Join(root, id, "challenge.yaml")
+	content := readFileString(t, path)
+	for _, pair := range [][2]string{
+		{"  difficulty:", "  titleI18n: {en: 'Task exam-basic', de: 'Übung exam-basic'}\n  difficulty:"},
+		{"  instructions:", "  summaryI18n: {en: 'Use exam-basic'}\n  instructionsI18n: {de: ['Öffne exam-basic', 'Prüfe exam-basic']}\n  instructions:"},
+		{"      file: hints/", "      titleI18n: {de: 'Tipp exam-basic'}\n      textI18n: {en: 'Inspect exam-basic'}\n      file: hints/"},
+		{"  solution:\n", "  solution:\n    explanationI18n: {en: 'Apply in exam-basic'}\n"},
+		{"      resource:", "      messageI18n: {de: 'Namespace exam-basic existiert'}\n      resource:"},
+	} {
+		content = strings.Replace(content, pair[0], pair[1], 1)
+	}
+	overwriteFile(t, path, content)
+	const ns = "ck-train-e2e-localized"
+	plan, err := planFixture(fixtureOptions{ChallengesDir: root, ChallengeID: id, Namespace: ns})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := plan.materialize(filepath.Join(t.TempDir(), "challenges"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := prepared.Challenge
+	spec := c.Spec
+	got := []string{c.Metadata.TitleI18n["en"], c.Metadata.TitleI18n["de"], spec.SummaryI18n["en"],
+		spec.Hints[0].TitleI18n["de"], spec.Hints[0].TextI18n["en"], spec.Solution.ExplanationI18n["en"], spec.Checks[0].MessageI18n["de"]}
+	want := []string{"Task " + ns, "Übung " + ns, "Use " + ns, "Tipp " + ns, "Inspect " + ns, "Apply in " + ns, "Namespace " + ns + " existiert"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("localized text = %q, want %q", got, want)
+	}
+	if !reflect.DeepEqual(spec.InstructionsI18n["de"], []string{"Öffne " + ns, "Prüfe " + ns}) {
+		t.Fatalf("instructions = %v", spec.InstructionsI18n)
+	}
+	if spec.Checks[0].Resource.Name != ns || spec.Solution.File != "solution/solution.yaml" || spec.Hints[0].File != "hints/level1.md" {
+		t.Fatal("unexpected resource or content paths")
+	}
+}

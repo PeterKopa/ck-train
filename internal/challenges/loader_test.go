@@ -490,3 +490,62 @@ spec:
 		t.Fatalf("write challenge fixture: %v", err)
 	}
 }
+
+func TestLoadDirLocalizedChallenge(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "demo")
+	writeChallengeFixture(t, dir, "demo", "exists")
+	const content = `apiVersion: cktrain.dev/v1alpha1
+kind: Challenge
+metadata:
+  id: demo
+  title: Original
+  titleI18n: {de: Übung, en: Exercise, fr: Exercice}
+spec:
+  cluster: kind
+  summary: Original summary
+  summaryI18n: {de: Prüfe den Namespace, en: Check the namespace}
+  instructionsI18n:
+    de: [Prüfen, Bestätigen]
+    en: [Inspect, Confirm]
+  solution:
+    file: solution/solution.yaml
+    explanationI18n: {de: Fertig, en: Done}
+  checks:
+    - id: exists
+      type: resource_exists
+      message: Original message
+      messageI18n: {de: Vorhanden, en: Present}
+      resource: {apiVersion: v1, kind: Namespace, name: default}
+`
+	path := filepath.Join(dir, "challenge.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := LoadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, ok := reg.Get("demo")
+	if !ok || c.Metadata.Title != "Original" || c.Metadata.TitleI18n["de"] != "Übung" || c.Metadata.TitleI18n["en"] != "Exercise" || c.Metadata.TitleI18n["fr"] != "Exercice" {
+		t.Fatalf("metadata = %+v", c.Metadata)
+	}
+	if c.Spec.Summary != "Original summary" || c.Spec.SummaryI18n["en"] != "Check the namespace" || c.Spec.Solution.ExplanationI18n["de"] != "Fertig" {
+		t.Fatalf("spec = %+v", c.Spec)
+	}
+	if got := c.Spec.InstructionsI18n["de"]; len(got) != 2 || got[0] != "Prüfen" || got[1] != "Bestätigen" {
+		t.Fatalf("instructions = %v", got)
+	}
+	check := c.Spec.Checks[0]
+	if check.ID != "exists" || check.Resource.Name != "default" || check.Message != "Original message" || check.MessageI18n["de"] != "Vorhanden" {
+		t.Fatalf("check = %+v", check)
+	}
+	invalid := strings.Replace(content, "[Inspect, Confirm]", "Inspect", 1)
+	if err := os.WriteFile(path, []byte(invalid), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadDir(root); err == nil {
+		t.Fatal("expected a scalar instruction list to fail")
+	}
+}
