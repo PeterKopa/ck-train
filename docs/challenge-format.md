@@ -85,6 +85,63 @@ supported values.
 
 ---
 
+## Localized challenge text
+
+Optional `I18n` fields attach translations to the same challenge, hint or check.
+Use locale codes such as `de` and `en` as keys. Each value is a string except in
+`instructionsI18n`, where each language has its own ordered list of steps.
+See [ADR 0003](adr/0003-localized-challenge-text.md) for the design.
+
+This excerpt shows how to extend the existing fields of a challenge.
+
+```yaml
+metadata:
+  title: Portal reparieren
+  titleI18n: {de: Portal reparieren, en: Repair the portal}
+spec:
+  summary: Stelle das Portal wieder her.
+  summaryI18n:
+    de: Stelle das Portal wieder her.
+    en: Restore the portal.
+  instructions:
+    - Prüfe das Deployment portal.
+  instructionsI18n:
+    de: [Prüfe das Deployment portal.]
+    en: [Inspect the portal Deployment.]
+  hints:
+    - title: Anzahl der Replikate
+      titleI18n: {de: Anzahl der Replikate, en: Replica count}
+      file: hints/level1.md
+      textI18n:
+        de: Vergleiche die gewünschte und die verfügbare Anzahl.
+        en: Compare desired and available replicas.
+  solution:
+    file: solution/solution.yaml
+    explanationI18n:
+      de: Zwei Replikate stellen den Betrieb wieder her.
+      en: Two replicas restore service.
+  checks:
+    - id: deployment-replicas
+      type: field_equals
+      message: Zwei Replikate angefordert.
+      messageI18n: {de: Zwei Replikate angefordert., en: Two replicas requested.}
+      resource: {apiVersion: apps/v1, kind: Deployment, namespace: exam-repair, name: portal}
+      field: spec.replicas
+      value: 2
+```
+
+Keep IDs, file paths, setup, reset, resource references and expected values
+shared. A hint's `textI18n` holds inline text. A solution's `explanationI18n`
+describes the solution while the manifest stays in `file`.
+
+The loader reads these maps without requiring a particular set of locales.
+Keep the existing fields and files in place, including the required title
+and check messages. The UI still uses the original text and hint files.
+The E2E fixture rewrites namespace references in translations just as it
+does in the original instructions.
+
+---
+
 ## Check Types
 
 Each check in `spec.checks` has a common set of base fields plus type-specific

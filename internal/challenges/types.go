@@ -15,22 +15,28 @@ type Challenge struct {
 	BaseDir    string   `yaml:"-" json:"-"`
 }
 
+// LocalizedText maps locale codes to translations of one display field.
+type LocalizedText map[string]string
+
 type Metadata struct {
-	ID         string   `yaml:"id" json:"id"`
-	Title      string   `yaml:"title" json:"title"`
-	Difficulty string   `yaml:"difficulty" json:"difficulty"`
-	Tags       []string `yaml:"tags" json:"tags"`
+	ID         string        `yaml:"id" json:"id"`
+	Title      string        `yaml:"title" json:"title"`
+	TitleI18n  LocalizedText `yaml:"titleI18n,omitempty" json:"titleI18n,omitempty"`
+	Difficulty string        `yaml:"difficulty" json:"difficulty"`
+	Tags       []string      `yaml:"tags" json:"tags"`
 }
 
 type Spec struct {
-	Cluster      string         `yaml:"cluster" json:"cluster"`
-	Summary      string         `yaml:"summary" json:"summary"`
-	Instructions []string       `yaml:"instructions" json:"instructions"`
-	Setup        ManifestAction `yaml:"setup" json:"setup"`
-	Reset        ManifestAction `yaml:"reset" json:"reset"`
-	Hints        []Hint         `yaml:"hints" json:"hints"`
-	Solution     Solution       `yaml:"solution" json:"solution"`
-	Checks       []Check        `yaml:"checks" json:"checks"`
+	Cluster          string              `yaml:"cluster" json:"cluster"`
+	Summary          string              `yaml:"summary" json:"summary"`
+	SummaryI18n      LocalizedText       `yaml:"summaryI18n,omitempty" json:"summaryI18n,omitempty"`
+	Instructions     []string            `yaml:"instructions" json:"instructions"`
+	InstructionsI18n map[string][]string `yaml:"instructionsI18n,omitempty" json:"instructionsI18n,omitempty"`
+	Setup            ManifestAction      `yaml:"setup" json:"setup"`
+	Reset            ManifestAction      `yaml:"reset" json:"reset"`
+	Hints            []Hint              `yaml:"hints" json:"hints"`
+	Solution         Solution            `yaml:"solution" json:"solution"`
+	Checks           []Check             `yaml:"checks" json:"checks"`
 }
 
 type ManifestAction struct {
@@ -39,18 +45,22 @@ type ManifestAction struct {
 }
 
 type Hint struct {
-	Title string `yaml:"title" json:"title"`
-	File  string `yaml:"file" json:"file"`
+	TextI18n  LocalizedText `yaml:"textI18n,omitempty" json:"textI18n,omitempty"`
+	Title     string        `yaml:"title" json:"title"`
+	TitleI18n LocalizedText `yaml:"titleI18n,omitempty" json:"titleI18n,omitempty"`
+	File      string        `yaml:"file" json:"file"`
 }
 
 type Solution struct {
-	File string `yaml:"file" json:"file"`
+	ExplanationI18n LocalizedText `yaml:"explanationI18n,omitempty" json:"explanationI18n,omitempty"`
+	File            string        `yaml:"file" json:"file"`
 }
 
 type Check struct {
 	ID           string            `yaml:"id" json:"id"`
 	Type         string            `yaml:"type" json:"type"`
 	Message      string            `yaml:"message" json:"message"`
+	MessageI18n  LocalizedText     `yaml:"messageI18n,omitempty" json:"messageI18n,omitempty"`
 	Resource     ResourceRef       `yaml:"resource" json:"resource"`
 	Field        string            `yaml:"field,omitempty" json:"field,omitempty"`
 	Value        any               `yaml:"value,omitempty" json:"value,omitempty"`
