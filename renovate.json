@@ -178,6 +178,18 @@
       "constraintsFiltering": "strict"
     },
     {
+      "description": "Let Kubernetes dependencies select their YAML and JSON Patch major versions",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["indirect"],
+      "matchDepNames": [
+        "go.yaml.in/yaml/v2",
+        "go.yaml.in/yaml/v3",
+        "gopkg.in/evanphx/json-patch.v4"
+      ],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
       "groupName": "github-actions",
       "groupSingleUpdates": true,
       "separateMajorMinor": false,

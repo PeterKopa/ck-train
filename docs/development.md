@@ -747,6 +747,12 @@ touch files under `.github/workflows/`:
 - **Renovate engine** — its own group for the `npm:renovate` pin in
   `mise.toml`.
 
+For indirect Go dependencies, Renovate skips major updates to
+`go.yaml.in/yaml/v2`, `go.yaml.in/yaml/v3`, and `gopkg.in/evanphx/json-patch.v4`.
+This lets Kubernetes libraries choose when to migrate their imports. Minor
+and patch updates remain enabled. The project's direct YAML v4 dependency
+follows the regular Go module rules.
+
 The Go modules and Kubernetes modules topics set `separateMajorMinor: true`, so
 Renovate can open up to two pull requests per topic: one for major updates
 (branch `renovate/major-go-modules` or `renovate/major-kubernetes-modules`) and
