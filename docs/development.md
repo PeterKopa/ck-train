@@ -517,7 +517,7 @@ exercise and saved progress stay untouched.
 
 ### Language tests
 
-Run `go test ./internal/app -run 'Test(RequestLocale|LanguageSwitch|LocalizedChallengeAPI)'`
+Run `go test ./internal/app -run 'Test(RequestLocale|LanguageSwitch|LocalizedChallengeAPI|PreferenceCookieTransport)'`
 to check language precedence, both translations and persistence. The GoDog
 scenario in `internal/app/testdata/language.feature` uses the real HTTP
 handlers with a temporary progress file and requires no cluster.

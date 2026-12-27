@@ -98,7 +98,7 @@ origin check rejects the request.
 
 ### Language selection
 
-Select **DE** or **EN** on either challenge page, or visit
+Select **DE** or **EN** on the challenge list or on a challenge page, or visit
 `/challenges?lang=de` or `/challenges/basic-workload?lang=en`.
 The server chooses the first enabled language in this order.
 
@@ -120,7 +120,11 @@ Switching reloads the same page. This opens a fresh terminal on a detail
 page, removes temporary terminal files and preserves the challenge ID,
 manifests and stored progress. Saved
 check messages are translated by check ID for display. Low-level verifier
-diagnostics and command output retain their original wording.
+diagnostics and command output retain their original wording in the API
+responses. For display, the English UI additionally translates the known
+verifier diagnostics and German cluster messages client-side, and the
+German UI translates the English cluster reachability message
+client-side.
 
 ## Challenge API
 
@@ -317,9 +321,14 @@ GET /api/challenges/{id}/solution
 ```json
 {
   "ok": true,
-  "content": "apiVersion: apps/v1\nkind: Deployment\n..."
+  "content": "apiVersion: apps/v1\nkind: Deployment\n...",
+  "explanation": "The Deployment is available with two ready replicas."
 }
 ```
+
+The optional `explanation` field holds the localized solution explanation
+and is included only when the challenge defines one (using the standard
+locale fallback order).
 
 `403` is returned when the request does not present a trusted same-origin
 `Origin` or `Referer` header. `GET` is required; other methods, including

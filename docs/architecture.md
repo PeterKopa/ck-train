@@ -64,6 +64,7 @@ xterm.js terminal and a thin UI layer.
 |----------------------|---------|-------------|
 | `CKTRAIN_ADDR` | `127.0.0.1:8080` | Listen address |
 | `CKTRAIN_CHALLENGES_DIR` | `challenges` | Path to the challenge directory |
+| `CKTRAIN_DEFAULT_LOCALE` | `en` | Default language (`en` or `de`) used when neither the user nor the browser selects one |
 | `CKTRAIN_PROGRESS_FILE` | `.ck-train-progress.json` | Path to the progress file |
 | `CKTRAIN_LOG_LEVEL` | `info` | slog log level (`debug`, `info`, `warn`, `error`) |
 
