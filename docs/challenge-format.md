@@ -134,7 +134,30 @@ Keep IDs, file paths, setup, reset, resource references and expected values
 shared. A hint's `textI18n` holds inline text. A solution's `explanationI18n`
 describes the solution while the manifest stays in `file`.
 
-The loader reads these maps without requiring a particular set of locales.
+### Translation validation
+
+A package with any translation map, even an empty map on a single hint or
+check, uses multilingual validation. By default, `LoadDir` requires both
+English (`en`) and German (`de`) throughout that package.
+
+- Provide a translated title, summary and at least one instruction per
+  required language. The lists may have different lengths.
+- Translate each hint title and body and each check message.
+- The solution explanation is optional. When included, translate it into
+  every required language.
+- Supply non-blank text for each required value, including each step.
+  Errors identify the file, field and language, for example
+  `spec.instructionsI18n.de[1]` for the second German step.
+
+Additional languages are allowed. Go callers can pass a different required
+set to `LoadDirWithLocales`. That set must always include `en`.
+
+A package without translation maps keeps its original wording. The loader
+copies the original title, summary, steps, hint titles and bodies, and check
+messages into the in-memory `en` entries. This compatibility key does not
+indicate the source language. Loading leaves files on disk unchanged.
+Hint files must be readable at load time for these packages.
+
 Keep the existing fields and files in place, including the required title
 and check messages. The UI still uses the original text and hint files.
 The E2E fixture rewrites namespace references in translations just as it

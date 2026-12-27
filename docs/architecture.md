@@ -180,6 +180,7 @@ queue overflow) keep bounded cleanup.
 |------|----------------|
 | `types.go` | Go structs that mirror the `challenge.yaml` schema |
 | `loader.go` | Reads all challenge directories, validates and populates a `Registry` |
+| `translations.go` | Validates [required translations](challenge-format.md#translation-validation) and maps legacy text to the English fallback key |
 
 The `Registry` provides O(1) lookup by challenge ID. The `Challenge.ResolvePath`
 helper converts relative YAML paths to validated absolute paths inside the

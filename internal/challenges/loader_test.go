@@ -491,12 +491,7 @@ spec:
 	}
 }
 
-func TestLoadDirLocalizedChallenge(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	dir := filepath.Join(root, "demo")
-	writeChallengeFixture(t, dir, "demo", "exists")
-	const content = `apiVersion: cktrain.dev/v1alpha1
+const localizedYAML = `apiVersion: cktrain.dev/v1alpha1
 kind: Challenge
 metadata:
   id: demo
@@ -519,6 +514,13 @@ spec:
       messageI18n: {de: Vorhanden, en: Present}
       resource: {apiVersion: v1, kind: Namespace, name: default}
 `
+
+func TestLoadDirLocalizedChallenge(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "demo")
+	writeChallengeFixture(t, dir, "demo", "exists")
+	const content = localizedYAML
 	path := filepath.Join(dir, "challenge.yaml")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)

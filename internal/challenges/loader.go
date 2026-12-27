@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -17,6 +18,20 @@ type Registry struct {
 }
 
 func LoadDir(root string) (*Registry, error) {
+	return LoadDirWithLocales(root, []string{"en", "de"})
+}
+
+// LoadDirWithLocales requires the listed translations in multilingual packages.
+// English is always required as the fallback language.
+func LoadDirWithLocales(root string, requiredLocales []string) (*Registry, error) {
+	if !slices.Contains(requiredLocales, "en") {
+		return nil, fmt.Errorf("required locales must include en")
+	}
+	for _, locale := range requiredLocales {
+		if strings.TrimSpace(locale) == "" || strings.TrimSpace(locale) != locale {
+			return nil, fmt.Errorf("invalid required locale %q", locale)
+		}
+	}
 	var items []Challenge
 
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -44,6 +59,9 @@ func LoadDir(root string) (*Registry, error) {
 			return fmt.Errorf("validate %s: %w", path, err)
 		}
 
+		if err := prepareTranslations(&challenge, requiredLocales); err != nil {
+			return fmt.Errorf("validate %s: %w", path, err)
+		}
 		items = append(items, challenge)
 		return nil
 	})
