@@ -190,6 +190,7 @@ The current MVP already includes:
 | Document | Description |
 |----------|-------------|
 | [docs/architecture.md](docs/architecture.md) | System architecture, module overview, data flow |
+| [Architecture decisions](docs/adr/README.md) | Reasons and trade-offs behind key design choices |
 | [docs/api.md](docs/api.md) | Full HTTP API reference |
 | [docs/challenge-format.md](docs/challenge-format.md) | Challenge YAML schema and check type reference |
 | [docs/development.md](docs/development.md) | Dev setup, workflow, extending the verifier |

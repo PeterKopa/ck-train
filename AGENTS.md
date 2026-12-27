@@ -54,7 +54,8 @@ The Go HTTP server (`internal/app`) loads challenges from `challenges/` on start
 
 ## Documentation State Rules
 
-- `docs/` describes the current implemented state (Ist-Zustand).
+- Regular `docs/` pages describe the current implementation. [Architecture Decision Records](docs/adr/README.md) preserve the reasoning behind significant, settled software architecture decisions.
+- During planning, assess architectural impact. Record qualifying decisions alongside the implementation. Keep routine changes, team workflows and agent configuration outside ADR scope.
 - Plans and roadmap target state are tracked as GitHub issues, not in the repository.
 - If implementation changes behavior, API, schema, or UX flows, update the corresponding `docs/` pages in the same change.
 - Before finishing work, verify that code changes and documentation are consistent.
