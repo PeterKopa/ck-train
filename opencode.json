@@ -188,6 +188,8 @@
         { "action": "shell", "resource": "rtk git switch *", "effect": "ask" },
         { "action": "shell", "resource": "git checkout -b *", "effect": "ask" },
         { "action": "shell", "resource": "rtk git checkout -b *", "effect": "ask" },
+        { "action": "shell", "resource": "git fetch origin", "effect": "ask" },
+        { "action": "shell", "resource": "rtk git fetch origin", "effect": "ask" },
         { "action": "shell", "resource": "git add -- *", "effect": "allow" },
         { "action": "shell", "resource": "rtk git add -- *", "effect": "allow" },
         { "action": "shell", "resource": "git commit -S -m *", "effect": "allow" },

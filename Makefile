@@ -19,6 +19,9 @@ help:
 	printf '  make run               - start ck-train locally\n'; \
 	printf '  make test              - run Go tests without a cluster\n'; \
 	printf '  make test-integration  - test basic-workload on the devcontainer kind cluster\n'; \
+	printf '  make e2e-browser-build - run setup validation, build, and validate the derived E2E browser image\n'; \
+	printf '  make e2e-browser-scan  - run setup validation and scan the built E2E browser image with Trivy\n'; \
+	printf '  make test-e2e          - run setup validation, visible build/scan stages, then the GoDog playability suite\n'; \
 	printf '  make check             - run lint, tests, and vulnerability checks\n'; \
 	printf '  make tilt-check        - verify Tilt installation/setup\n'; \
 	printf '  make cluster-info      - show kubectl cluster-info\n'; \
@@ -43,6 +46,31 @@ test-integration:
 	@set -euo pipefail; $(resolve_kind_cluster_name); \
 	export CKTRAIN_KIND_CLUSTER="$$cluster_name"; \
 	go run ./internal/integration
+
+# Standalone browser provisioning and scan modes use the same Go
+# implementation and validation as the suite gate.
+.PHONY: e2e-browser-build
+e2e-browser-build:
+	@set -euo pipefail; \
+	go mod download; \
+	GOPROXY=off GOTOOLCHAIN=local go run ./internal/e2e --browser-build
+
+.PHONY: e2e-browser-scan
+e2e-browser-scan:
+	@set -euo pipefail; \
+	go mod download; \
+	GOPROXY=off GOTOOLCHAIN=local go run ./internal/e2e --browser-scan
+
+# The Go entry point performs full setup validation before any browser build
+# or Trivy scan, then runs the visible ordered stages: stage 1/3 build, stage
+# 2/3 mandatory scan, and stage 3/3 suite. CKTRAIN_E2E_BROWSER_IMAGE_ID, when
+# set, is only an equality constraint and never skips build or scan.
+.PHONY: test-e2e
+test-e2e:
+	@set -euo pipefail; $(resolve_kind_cluster_name); \
+	export CKTRAIN_KIND_CLUSTER="$$cluster_name"; \
+	go mod download; \
+	GOPROXY=off GOTOOLCHAIN=local go run ./internal/e2e
 
 .PHONY: cluster-info
 cluster-info:

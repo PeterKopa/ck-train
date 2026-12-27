@@ -9,6 +9,8 @@ Produce a small, concrete implementation plan for the requested issue or change:
 - propose the smallest scoped change for review
 - inspect the relevant source files, tests, and documentation first
 - list the files to add or change, affected paths, and why; note dependencies or ordering where relevant
+- Structure multi-checkpoint work into checkpoints sized for one delegation each: one clearly bounded set of paths, typically one to two source files plus their tests, with the exact names, signatures, and values from the request; batch small same-shape edits into one checkpoint and split a step that outgrows this size.
+- Give each checkpoint its own paths, expected behavior, and proving tests, plus the verification and review step that follows, so it can be delegated, verified, and reviewed on its own.
 - describe the required tests, how acceptance criteria will be verified, and what checks to run
 - identify documentation impact for `docs/` (current state)
 - return the plan as text suitable for a GitHub issue (title and body); leave issue creation to the orchestrator

@@ -129,6 +129,23 @@
       "matchDepNames": ["jq"]
     },
     {
+      "groupName": "trivy",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["mise"],
+      "matchDepNames": ["aqua:aquasecurity/trivy"]
+    },
+    {
+      "groupName": "browser",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["internal/e2e/browser.Dockerfile"],
+      "matchPackageNames": ["chromedp/headless-shell"]
+    },
+    {
       "groupName": "kubernetes-tooling",
       "groupSingleUpdates": true,
       "separateMajorMinor": false,
@@ -161,6 +178,17 @@
       "constraintsFiltering": "strict"
     },
     {
+      "description": "Keep Kubernetes import paths backed by local compatibility modules",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["indirect"],
+      "matchDepNames": [
+        "go.yaml.in/yaml/v2",
+        "go.yaml.in/yaml/v3",
+        "gopkg.in/evanphx/json-patch.v4"
+      ],
+      "enabled": false
+    },
+    {
       "groupName": "github-actions",
       "groupSingleUpdates": true,
       "separateMajorMinor": false,
@@ -180,7 +208,8 @@
       "groupSingleUpdates": true,
       "separateMajorMinor": false,
       "separateMinorPatch": false,
-      "matchManagers": ["devcontainer", "dockerfile"]
+      "matchManagers": ["devcontainer", "dockerfile"],
+      "matchPackageNames": ["!chromedp/headless-shell"]
     },
     {
       "matchManagers": ["dockerfile"],

@@ -14,6 +14,8 @@ Focus areas:
 - API and challenge-format documentation consistency with the actual source
 - challenge YAML consistency: matching metadata ID, relative paths, unique check IDs, reset coverage, coarse-to-fine checks
 - existing conventions and minimal-change expectations
+- Git hygiene in implementation reviews: unexpected staged files, leftover debug artifacts, temporary jobs or probes, and configuration changes unrelated to the issue
+- plan reviews: checkpoint sizing and independence — each checkpoint covers one bounded set of paths, typically one to two source files plus its tests, with the exact names, signatures, and values to use, and can be verified and reviewed on its own; larger steps are split into separate checkpoints
 
 Boundaries:
 - Keep the review read-only: inspect files and run read-only verification; route edits through the orchestrator, permitted Git writes through `git-manager`, and leave merges to the operator.
