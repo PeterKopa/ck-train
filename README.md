@@ -176,7 +176,8 @@ The current MVP already includes:
 
 - a working web interface
 - local progress persistence in `.ck-train-progress.json`
-- a first example challenge `basic-workload`
+- [`basic-workload`](challenges/basic-workload/challenge.yaml) — create a Deployment and expose it through a Service
+- [`broken-deployment`](challenges/broken-deployment/challenge.yaml) — diagnose a missing workload after maintenance and restore availability
 - start, reset, verification, hints, and solution flow
 
 ## Planned Next Steps
