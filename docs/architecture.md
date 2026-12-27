@@ -64,6 +64,7 @@ xterm.js terminal and a thin UI layer.
 |----------------------|---------|-------------|
 | `CKTRAIN_ADDR` | `127.0.0.1:8080` | Listen address |
 | `CKTRAIN_CHALLENGES_DIR` | `challenges` | Path to the challenge directory |
+| `CKTRAIN_DEFAULT_LOCALE` | `en` | Default language (`en` or `de`) used when neither the user nor the browser selects one |
 | `CKTRAIN_PROGRESS_FILE` | `.ck-train-progress.json` | Path to the progress file |
 | `CKTRAIN_LOG_LEVEL` | `info` | slog log level (`debug`, `info`, `warn`, `error`) |
 
@@ -71,6 +72,7 @@ xterm.js terminal and a thin UI layer.
 
 | File | Responsibility |
 |------|----------------|
+| `locale.go` | [Language selection](api.md#language-selection), preference cookie and per-request display text |
 | `server.go` | Route registration, request handlers, logging, request IDs, and security headers |
 | `origin.go` | Same-origin request-source checks for HTTP and WebSocket |
 | `terminal.go` | WebSocket handler that spawns a restricted bash pty with a per-session training kubeconfig |

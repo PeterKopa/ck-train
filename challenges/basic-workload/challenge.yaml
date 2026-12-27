@@ -3,6 +3,9 @@ kind: Challenge
 metadata:
   id: basic-workload
   title: Basis-Workload mit Service
+  titleI18n:
+    de: Basis-Workload mit Service
+    en: Basic workload with a Service
   difficulty: beginner
   tags:
     - ckad
@@ -12,12 +15,28 @@ metadata:
 spec:
   cluster: kind
   summary: Erstelle ein einfaches Deployment samt Service in einem vorgegebenen Namespace und bringe alle Pods in den Ready-Zustand.
+  summaryI18n:
+    de: Erstelle ein einfaches Deployment samt Service in einem vorgegebenen Namespace und bringe alle Pods in den Ready-Zustand.
+    en: Create a Deployment and a Service in the assigned namespace and get all Pods ready.
   instructions:
     - Verwende den Namespace exam-basic.
     - Erstelle ein Deployment namens web mit 3 Replicas.
     - Der Container soll web heissen und das Image nginx:1.27 verwenden.
     - Exponiere Container-Port 80.
     - Erstelle einen ClusterIP Service namens web mit Port 80 und passendem Selector.
+  instructionsI18n:
+    de:
+      - Verwende den Namespace exam-basic.
+      - Erstelle ein Deployment namens web mit 3 Replikaten.
+      - Der Container soll web heißen und das Image nginx:1.27 verwenden.
+      - Exponiere Container-Port 80.
+      - Erstelle einen ClusterIP-Service namens web mit Port 80 und passendem Selector.
+    en:
+      - Use the exam-basic namespace.
+      - Create a Deployment named web with 3 replicas.
+      - Name the container web and use the nginx:1.27 image.
+      - Expose container port 80.
+      - Create a ClusterIP Service named web on port 80 with a matching selector.
   setup:
     apply:
       - setup/namespace.yaml
@@ -27,15 +46,64 @@ spec:
       - setup/namespace.yaml
   hints:
     - title: Namespace und Deployment
+      titleI18n:
+        de: Namespace und Deployment
+        en: Namespace and Deployment
+      textI18n:
+        de: |
+          Beginne mit dem Namespace und dem Deployment.
+
+          1. Prüfe, ob der Namespace vorhanden ist, und lege ihn bei Bedarf an.
+          2. Erstelle ein Deployment mit 3 Replikaten.
+          3. Setze den Namen des Containers ausdrücklich auf `web`.
+
+          Du kannst dafür `kubectl create deployment` mit `kubectl set` kombinieren oder ein kurzes YAML-Manifest schreiben.
+        en: |
+          Start with the Namespace and the Deployment.
+
+          A helpful order:
+          - check or create the Namespace
+          - create a Deployment with 3 replicas
+          - explicitly set the container name to `web`
+
+          For quick iteration, `kubectl create deployment` combined with `kubectl set` or a short YAML manifest is usually the fastest approach.
       file: hints/level1.md
     - title: Labels und Service
+      titleI18n:
+        de: Labels und Service
+        en: Labels and Service
+      textI18n:
+        de: |
+          Gib der Pod-Vorlage im Deployment ein festes Label, zum Beispiel `app: web`.
+
+          Der Selektor des Service muss genau zu diesem Label passen.
+
+          Mit diesen Befehlen kannst du deine Arbeit prüfen.
+          - `kubectl -n exam-basic get deploy web -o yaml`
+          - `kubectl -n exam-basic get svc web -o yaml`
+          - `kubectl -n exam-basic get pods --show-labels`
+        en: |
+          The Deployment's pod template should have a stable label, for example `app: web`.
+
+          The Service selector must match that label exactly.
+
+          Useful commands to check your work:
+          - `kubectl -n exam-basic get deploy web -o yaml`
+          - `kubectl -n exam-basic get svc web -o yaml`
+          - `kubectl -n exam-basic get pods --show-labels`
       file: hints/level2.md
   solution:
     file: solution/solution.yaml
+    explanationI18n:
+      de: Das Deployment erstellt drei Pods mit dem Label app=web. Über dieses Label findet der Service die Pods und leitet Anfragen an Port 80 weiter.
+      en: The Deployment creates three Pods with the app=web label. The Service uses that label to find the Pods and forward requests to port 80.
   checks:
     - id: namespace-exists
       type: resource_exists
       message: Namespace exam-basic existiert.
+      messageI18n:
+        de: Namespace exam-basic existiert.
+        en: The exam-basic namespace exists.
       resource:
         apiVersion: v1
         kind: Namespace
@@ -43,6 +111,9 @@ spec:
     - id: deployment-exists
       type: resource_exists
       message: Deployment web existiert im Namespace exam-basic.
+      messageI18n:
+        de: Deployment web existiert im Namespace exam-basic.
+        en: The web Deployment exists in the exam-basic namespace.
       resource:
         apiVersion: apps/v1
         kind: Deployment
@@ -51,6 +122,9 @@ spec:
     - id: deployment-replicas
       type: field_equals
       message: Deployment hat genau 3 Replicas.
+      messageI18n:
+        de: Deployment hat genau 3 Replicas.
+        en: The Deployment requests exactly 3 replicas.
       resource:
         apiVersion: apps/v1
         kind: Deployment
@@ -61,6 +135,9 @@ spec:
     - id: deployment-label
       type: field_equals
       message: Pod-Template setzt das Label app=web.
+      messageI18n:
+        de: Pod-Template setzt das Label app=web.
+        en: The Pod template sets the app=web label.
       resource:
         apiVersion: apps/v1
         kind: Deployment
@@ -71,6 +148,9 @@ spec:
     - id: container-image
       type: container_image
       message: Container web verwendet nginx:1.27.
+      messageI18n:
+        de: Container web verwendet nginx:1.27.
+        en: The web container uses nginx:1.27.
       resource:
         apiVersion: apps/v1
         kind: Deployment
@@ -81,6 +161,9 @@ spec:
     - id: deployment-available
       type: deployment_available
       message: Alle 3 Replikate sind verfuegbar.
+      messageI18n:
+        de: Alle 3 Replikate sind verfuegbar.
+        en: All 3 replicas are available.
       resource:
         apiVersion: apps/v1
         kind: Deployment
@@ -90,6 +173,9 @@ spec:
     - id: service-exists
       type: resource_exists
       message: Service web existiert im Namespace exam-basic.
+      messageI18n:
+        de: Service web existiert im Namespace exam-basic.
+        en: The web Service exists in the exam-basic namespace.
       resource:
         apiVersion: v1
         kind: Service
@@ -98,6 +184,9 @@ spec:
     - id: service-selector
       type: field_equals
       message: Service selektiert app=web.
+      messageI18n:
+        de: Service selektiert app=web.
+        en: The Service selects Pods with the app=web label.
       resource:
         apiVersion: v1
         kind: Service
@@ -108,6 +197,9 @@ spec:
     - id: service-port
       type: service_port
       message: Service publiziert Port 80 auf TargetPort 80.
+      messageI18n:
+        de: Service publiziert Port 80 auf TargetPort 80.
+        en: The Service forwards port 80 to target port 80.
       resource:
         apiVersion: v1
         kind: Service

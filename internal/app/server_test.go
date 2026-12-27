@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"html/template"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -178,7 +177,7 @@ spec:
 func TestChallengeTemplateRendersHintActionsFromSpec(t *testing.T) {
 	t.Parallel()
 
-	templates, err := template.ParseFS(embeddedFiles, "templates/*.html")
+	templates, err := parseTemplates()
 	if err != nil {
 		t.Fatalf("parse templates: %v", err)
 	}
@@ -186,6 +185,7 @@ func TestChallengeTemplateRendersHintActionsFromSpec(t *testing.T) {
 	server := &Server{templates: templates}
 	recorder := httptest.NewRecorder()
 	server.render(recorder, httptest.NewRequest(http.MethodGet, "/challenges/hint-test", nil), "challenge", challengePageData{
+		Locale: "de",
 		Challenge: challenges.Challenge{
 			Metadata: challenges.Metadata{ID: "hint-test", Title: "Hint Test"},
 			Spec: challenges.Spec{

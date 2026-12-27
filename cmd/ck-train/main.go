@@ -18,6 +18,7 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel()})))
 
 	config := app.Config{
+		DefaultLocale: getenv("CKTRAIN_DEFAULT_LOCALE", "en"),
 		Address:       getenv("CKTRAIN_ADDR", "127.0.0.1:8080"),
 		ChallengesDir: getenv("CKTRAIN_CHALLENGES_DIR", "challenges"),
 		ProgressFile:  getenv("CKTRAIN_PROGRESS_FILE", ".ck-train-progress.json"),

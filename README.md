@@ -106,6 +106,12 @@ use `make test-integration` or trigger **integration-tests** in Tilt to verify
 `basic-workload` in a temporary namespace on the existing kind cluster.
 See [Running tests](docs/development.md#running-tests) for prerequisites and cleanup.
 
+Use **DE** or **EN** on the challenge list or on a challenge page. CK-Train
+uses your browser language on the first visit and remembers your choice
+in a cookie. Switching languages keeps your progress and cluster resources.
+Copy any work you need out of the terminal first. The page reload ends the
+session and deletes its temporary files.
+
 The web interface is available at `http://127.0.0.1:8080` by default. `CKTRAIN_ADDR` may be used to change the loopback host or port, but non-loopback bind addresses are rejected intentionally.
 
 Note on isolation:

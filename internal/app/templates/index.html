@@ -1,6 +1,6 @@
 {{define "index"}}
 <!DOCTYPE html>
-<html lang="de">
+<html lang="{{.Locale}}">
 
 <head>
   <meta charset="utf-8">
@@ -12,27 +12,28 @@
 <body>
   <main class="shell">
     <section class="hero">
-      <p class="eyebrow">Kubernetes Exam Trainer</p>
-      <h1>Cluster-Labs mit Verifikation</h1>
-      <p class="lead">Loese echte Aufgaben gegen deinen Kind-Cluster, pruefe das Ergebnis gegen Regeln und ziehe bei
-        Bedarf Hinweise oder eine Referenzloesung.</p>
+      <div class="page-tools">
+        <p class="eyebrow">{{tr .Locale "Kubernetes Exam Trainer" "Kubernetes-Prüfungstrainer"}}</p>
+        {{template "languages" .}}
+      </div>
+      <h1>{{tr .Locale "Kubernetes practice labs" "Cluster-Labs mit Verifikation"}}</h1>
+      <p class="lead">{{tr .Locale "Solve tasks on your kind cluster and check your work. If you get stuck, open a hint or the reference solution." "Löse Aufgaben auf deinem kind-Cluster und prüfe dein Ergebnis. Wenn du nicht weiterkommst, öffne einen Hinweis oder die Musterlösung."}}</p>
     </section>
 
     <section class="panel cluster-panel">
       <div class="cluster-head">
         <div>
-          <h2>Cluster Control</h2>
-          <p class="muted">Status deines aktuellen Kubernetes-Kontexts und One-Click Aktionen fuer einen lokalen
-            Kind-Cluster.</p>
+          <h2>{{tr .Locale "Cluster controls" "Cluster verwalten"}}</h2>
+          <p class="muted">{{tr .Locale "Check your current Kubernetes context and manage your local kind cluster." "Prüfe deinen Kubernetes-Kontext und verwalte deinen lokalen kind-Cluster."}}</p>
         </div>
         <div class="cluster-actions">
-          <button class="button button-secondary" type="button" id="cluster-refresh">Status aktualisieren</button>
-          <button class="button" type="button" id="cluster-create">Kind erstellen</button>
-          <button class="button button-danger" type="button" id="cluster-delete">Kind loeschen</button>
+          <button class="button button-secondary" type="button" id="cluster-refresh">{{tr .Locale "Refresh status" "Status aktualisieren"}}</button>
+          <button class="button" type="button" id="cluster-create">{{tr .Locale "Create cluster" "Cluster erstellen"}}</button>
+          <button class="button button-danger" type="button" id="cluster-delete">{{tr .Locale "Delete cluster" "Cluster löschen"}}</button>
         </div>
       </div>
       <div id="cluster-status" class="status-box">
-        <p class="muted">Clusterstatus wird geladen...</p>
+        <p class="muted">{{tr .Locale "Loading cluster status…" "Clusterstatus wird geladen…"}}</p>
       </div>
     </section>
 
@@ -45,7 +46,7 @@
             <h2>{{.Challenge.Metadata.Title}}</h2>
           </div>
           <span class="badge {{if .Progress.SolvedAt}}badge-ok{{else}}badge-pending{{end}}">
-            {{if .Progress.SolvedAt}}geloest{{else}}offen{{end}}
+            {{if .Progress.SolvedAt}}{{tr $.Locale "solved" "gelöst"}}{{else}}{{tr $.Locale "open" "offen"}}{{end}}
           </span>
         </div>
         <p>{{.Challenge.Spec.Summary}}</p>
@@ -55,7 +56,7 @@
           <span>{{.}}</span>
           {{end}}
         </div>
-        <a class="button" href="/challenges/{{.Challenge.Metadata.ID}}">Aufgabe oeffnen</a>
+        <a class="button" href="/challenges/{{.Challenge.Metadata.ID}}">{{tr $.Locale "Open challenge" "Aufgabe öffnen"}}</a>
       </article>
       {{end}}
     </section>
@@ -71,25 +72,43 @@
       const response = await fetch(url, options);
       const payload = await response.json();
       if (!response.ok || payload.ok === false) {
-        throw new Error(payload.error || 'Unbekannter Fehler');
+        throw new Error(payload.error || {{tr .Locale "Unknown error" "Unbekannter Fehler"}});
       }
       return payload;
     }
 
     function boolLabel(value) {
-      return value ? 'ja' : 'nein';
+      return value ? {{tr .Locale "yes" "ja"}} : {{tr .Locale "no" "nein"}};
     }
 
-    function renderStatus(status) {
+    function clusterMessage(message, name) {
+      if (document.documentElement.lang === 'de') {
+        return message === 'kubernetes API is not reachable' ? 'Die Kubernetes-API ist nicht erreichbar.' : message;
+      }
+      const cluster = `Kind-Cluster "${name}"`;
+      const translations = new Map([
+        ['kubectl nicht gefunden', 'kubectl was not found.'],
+        ['kind nicht gefunden', 'kind was not found.'],
+        ['kubectl current-context ist nicht verfuegbar', 'The current kubectl context is unavailable.'],
+        ['kind cluster list ist nicht verfuegbar', 'The kind cluster list is unavailable.'],
+        [`${cluster} existiert bereits`, `Cluster "${name}" already exists.`],
+        [`${cluster} wurde erstellt`, `Cluster "${name}" was created.`],
+        [`${cluster} ist bereits entfernt`, `Cluster "${name}" has already been deleted.`],
+        [`${cluster} wurde geloescht`, `Cluster "${name}" was deleted.`]
+      ]);
+      return translations.get(message) || message;
+    }
+
+    function renderStatus(status, actionMessage) {
       clusterStatus.innerHTML = '';
 
       const items = [
-        `Kind Cluster Name: ${status.kindClusterName}`,
-        `kubectl verfuegbar: ${boolLabel(status.kubectlAvailable)}`,
-        `kind verfuegbar: ${boolLabel(status.kindAvailable)}`,
-        `Current Context: ${status.currentContext || '-'}`,
-        `Cluster erreichbar: ${boolLabel(status.clusterReachable)}`,
-        `Kind Cluster vorhanden: ${boolLabel(status.kindClusterExists)}`
+        `{{tr .Locale "kind cluster name" "Name des kind-Clusters"}}: ${status.kindClusterName}`,
+        `{{tr .Locale "kubectl available" "kubectl verfügbar"}}: ${boolLabel(status.kubectlAvailable)}`,
+        `{{tr .Locale "kind available" "kind verfügbar"}}: ${boolLabel(status.kindAvailable)}`,
+        `{{tr .Locale "Current context" "Aktueller Kontext"}}: ${status.currentContext || '-'}`,
+        `{{tr .Locale "Cluster reachable" "Cluster erreichbar"}}: ${boolLabel(status.clusterReachable)}`,
+        `{{tr .Locale "kind cluster exists" "kind-Cluster vorhanden"}}: ${boolLabel(status.kindClusterExists)}`
       ];
 
       const list = document.createElement('ul');
@@ -102,10 +121,11 @@
 
       clusterStatus.appendChild(list);
 
-      if (status.message) {
+      const messages = [actionMessage, status.message].filter(Boolean);
+      if (messages.length) {
         const note = document.createElement('p');
         note.className = 'status-warning';
-        note.textContent = status.message;
+        note.textContent = messages.map(message => clusterMessage(message, status.kindClusterName)).join(' ');
         clusterStatus.appendChild(note);
       }
     }
@@ -134,12 +154,7 @@
 
       try {
         const payload = await callJson(url, { method: 'POST' });
-        if (payload.message) {
-          payload.status.message = payload.status.message
-            ? `${payload.message} (${payload.status.message})`
-            : payload.message;
-        }
-        renderStatus(payload.status);
+        renderStatus(payload.status, payload.message);
       } catch (error) {
         renderError(error);
       }
@@ -147,11 +162,21 @@
 
     clusterRefresh.addEventListener('click', () => loadClusterStatus());
     clusterCreate.addEventListener('click', () => runClusterAction('/api/cluster/kind/create'));
-    clusterDelete.addEventListener('click', () => runClusterAction('/api/cluster/kind/delete', 'Kind-Cluster wirklich loeschen?'));
+    clusterDelete.addEventListener('click', () => runClusterAction('/api/cluster/kind/delete', {{tr .Locale "Delete the local kind cluster?" "Lokalen kind-Cluster wirklich löschen?"}}));
 
     loadClusterStatus();
   </script>
 </body>
 
 </html>
+{{end}}
+
+{{define "languages"}}
+<nav class="language-switch" aria-label="{{tr .Locale "Language" "Sprache"}}">
+  {{range .Languages}}
+  <a href="?lang={{.}}" lang="{{.}}" hreflang="{{.}}"
+     aria-label="{{if eq . "de"}}Deutsch{{else if eq . "en"}}English{{else}}{{.}}{{end}}"
+     {{if eq . $.Locale}}aria-current="true"{{end}}>{{.}}</a>
+  {{end}}
+</nav>
 {{end}}

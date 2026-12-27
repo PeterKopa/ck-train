@@ -25,7 +25,7 @@ func newSecurityTestServer(t *testing.T, loadErr error) (*Server, *fakeProgressS
 	t.Helper()
 	registry := buildResetChallengeRegistry(t, "basic-workload")
 	progressStore := &fakeProgressStore{}
-	templates, err := template.ParseFS(embeddedFiles, "templates/*.html")
+	templates, err := parseTemplates()
 	if err != nil {
 		t.Fatalf("parse templates: %v", err)
 	}

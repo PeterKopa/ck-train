@@ -96,6 +96,38 @@ origin check rejects the request.
 
 ---
 
+### Language selection
+
+Select **DE** or **EN** on the challenge list or on a challenge page, or visit
+`/challenges?lang=de` or `/challenges/basic-workload?lang=en`.
+The server chooses the first enabled language in this order.
+
+1. An explicit `lang` query value.
+2. The `cktrain_lang` cookie.
+3. The browser's `Accept-Language` preferences, ordered by quality.
+   Regional tags such as `de-AT` select their base language.
+4. `CKTRAIN_DEFAULT_LOCALE`.
+5. English.
+
+The application supports German and English. Go callers can restrict
+`Config.EnabledLocales` to English. English is always enabled.
+Only a valid explicit choice on a page GET sets the one-year, site-wide,
+HTTP-only, SameSite=Lax cookie. The cookie always carries the Secure flag;
+the supported browsers (Chrome, Firefox, Edge and Safari 27 and newer) accept
+Secure cookies on plain-HTTP loopback, so the choice persists there too. An
+unsupported choice leaves the cookie unchanged. Localized responses use
+`Content-Language` and vary by cookie and browser language.
+
+Switching reloads the same page. This opens a fresh terminal on a detail
+page, removes temporary terminal files and preserves the challenge ID,
+manifests and stored progress. Saved
+check messages are translated by check ID for display. Low-level verifier
+diagnostics and command output retain their original wording in the API
+responses. For display, the English UI additionally translates the known
+verifier diagnostics and German cluster messages client-side, and the
+German UI translates the English cluster reachability message
+client-side.
+
 ## Challenge API
 
 ### Start a Challenge
@@ -230,7 +262,7 @@ POST /api/challenges/{id}/verify
 
 ### Get a Hint
 
-Returns a JSON wrapper containing the Markdown content of a specific hint level.
+Returns the localized title and Markdown content of a specific hint level.
 
 ```
 GET /api/challenges/{id}/hints/{level}
@@ -273,7 +305,8 @@ GET /api/challenges/{id}/hints/{level}
 
 ### Get Solution
 
-Returns a JSON wrapper containing the YAML content of the reference solution file.
+Returns the shared YAML manifest in `content`. When the challenge provides
+a translated explanation, the response also includes `explanation`.
 
 ```
 GET /api/challenges/{id}/solution
@@ -290,9 +323,14 @@ GET /api/challenges/{id}/solution
 ```json
 {
   "ok": true,
-  "content": "apiVersion: apps/v1\nkind: Deployment\n..."
+  "content": "apiVersion: apps/v1\nkind: Deployment\n...",
+  "explanation": "The Deployment is available with two ready replicas."
 }
 ```
+
+The optional `explanation` field holds the localized solution explanation
+and is included only when the challenge defines one (using the standard
+locale fallback order).
 
 `403` is returned when the request does not present a trusted same-origin
 `Origin` or `Referer` header. `GET` is required; other methods, including

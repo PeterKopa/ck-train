@@ -257,9 +257,68 @@ pre {
   white-space: pre-wrap;
 }
 
+.page-tools {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.page-tools .eyebrow {
+  margin: 0;
+}
+
+.language-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap-reverse;
+  justify-content: flex-end;
+  gap: 8px 14px;
+  margin-left: auto;
+  text-align: right;
+}
+
+.language-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+}
+
+.language-switch a {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 36px;
+  border-radius: inherit;
+  color: var(--primary-strong);
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+
+.language-switch a:hover {
+  background: rgba(14, 124, 102, 0.1);
+}
+
+.language-switch a[aria-current] {
+  color: white;
+  background: var(--primary-strong);
+}
+
+.language-switch a:focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 2px;
+}
+
 .back {
   display: inline-block;
-  margin: 0 0 16px;
   color: var(--muted);
   text-decoration: none;
 }

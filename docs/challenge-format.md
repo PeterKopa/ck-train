@@ -159,7 +159,10 @@ indicate the source language. Loading leaves files on disk unchanged.
 Hint files must be readable at load time for these packages.
 
 Keep the existing fields and files in place, including the required title
-and check messages. The UI still uses the original text and hint files.
+and check messages. The UI selects the active translation, then the
+configured default, then English. Original text remains available for
+single-language content. Both shipped challenges include German and English
+text. See [language selection](api.md#language-selection).
 The E2E fixture rewrites namespace references in translations just as it
 does in the original instructions.
 
