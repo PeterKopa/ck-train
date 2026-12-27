@@ -1,6 +1,6 @@
 {{define "challenge"}}
 <!DOCTYPE html>
-<html lang="de">
+<html lang="{{.Locale}}">
 
 <head>
   <meta charset="utf-8">
@@ -12,7 +12,15 @@
 
 <body data-challenge-id="{{.Challenge.Metadata.ID}}">
   <main class="shell challenge-shell">
-    <a class="back" href="/challenges">Zurueck zur Uebersicht</a>
+    <div class="page-tools">
+      <a class="back" href="/challenges">{{tr .Locale "Back to challenges" "Zurück zur Übersicht"}}</a>
+      <div class="language-tools">
+        {{if gt (len .Languages) 1}}
+        <small class="muted">{{tr .Locale "Switching languages ends this terminal session and removes temporary files. Challenge progress is kept." "Der Sprachwechsel beendet die Terminalsitzung und löscht temporäre Dateien. Dein Lernfortschritt bleibt erhalten."}}</small>
+        {{end}}
+        {{template "languages" .}}
+      </div>
+    </div>
 
     <section class="hero hero-compact">
       <p class="eyebrow">{{.Challenge.Metadata.Difficulty}} / {{.Challenge.Spec.Cluster}}</p>
@@ -21,21 +29,21 @@
     </section>
 
     <section class="panel">
-      <h2>Aufgabe</h2>
+      <h2>{{tr .Locale "Task" "Aufgabe"}}</h2>
       <ol>
         {{range .Challenge.Spec.Instructions}}
         <li>{{.}}</li>
         {{end}}
       </ol>
       <div class="actions">
-        <button class="button" data-action="start">Starten</button>
-        <button class="button button-secondary" data-action="verify">Pruefen</button>
-        <button class="button button-secondary" data-action="reset">Reset</button>
+        <button class="button" data-action="start">{{tr .Locale "Start" "Starten"}}</button>
+        <button class="button button-secondary" data-action="verify">{{tr .Locale "Verify" "Prüfen"}}</button>
+        <button class="button button-secondary" data-action="reset">{{tr .Locale "Reset" "Zurücksetzen"}}</button>
         {{range $index, $hint := .Challenge.Spec.Hints}}
-        <button class="button button-ghost" data-action="hint" data-hint-level="{{$index}}">Hinweis:
+        <button class="button button-ghost" data-action="hint" data-hint-level="{{$index}}">{{tr $.Locale "Hint:" "Hinweis:"}}
           {{$hint.Title}}</button>
         {{end}}
-        <button class="button button-danger" data-action="solution">Loesung zeigen</button>
+        <button class="button button-danger" data-action="solution">{{tr .Locale "Show solution" "Lösung zeigen"}}</button>
       </div>
     </section>
 
@@ -44,9 +52,9 @@
         <h2>Status</h2>
         <div id="status-box" class="status-box">
           {{if .Progress.SolvedAt}}
-          <p class="status-success">Die Aufgabe wurde bereits erfolgreich verifiziert.</p>
+          <p class="status-success">{{tr .Locale "You have already solved this challenge." "Die Aufgabe wurde bereits erfolgreich verifiziert."}}</p>
           {{else}}
-          <p class="muted">Noch keine erfolgreiche Verifikation gespeichert.</p>
+          <p class="muted">{{tr .Locale "You have not solved this challenge yet." "Noch keine erfolgreiche Verifikation gespeichert."}}</p>
           {{end}}
         </div>
         {{if .Progress.LastResults}}
@@ -64,9 +72,9 @@
       </div>
 
       <div class="panel">
-        <h2>Hilfen und Loesung</h2>
+        <h2>{{tr .Locale "Hints and solution" "Hinweise und Lösung"}}</h2>
         <div id="content-box" class="content-box">
-          <p class="muted">Waehle einen Hinweis oder lasse dir die Referenzloesung anzeigen.</p>
+          <p class="muted">{{tr .Locale "Choose a hint or view the reference solution." "Wähle einen Hinweis oder lass dir die Musterlösung anzeigen."}}</p>
         </div>
       </div>
     </section>
@@ -74,15 +82,13 @@
     <section class="panel terminal-panel">
       <div class="terminal-head">
         <div>
-          <h2>Workspace Terminal</h2>
-          <p class="muted">Interaktive Session fuer diese Challenge. Ziel: mit <strong>kubectl</strong> und
-            <strong>vim</strong> arbeiten und danach pruefen.
-          </p>
-          <p id="terminal-connection-status" class="status-info terminal-status">Verbinde Terminal...</p>
+          <h2>{{tr .Locale "Workspace terminal" "Terminal"}}</h2>
+          <p class="muted">{{if eq .Locale "de"}}Arbeite mit <strong>kubectl</strong> und <strong>vim</strong>. Klicke anschließend auf „Prüfen“.{{else}}Use <strong>kubectl</strong> and <strong>vim</strong>, then click Verify.{{end}}</p>
+          <p id="terminal-connection-status" class="status-info terminal-status">{{tr .Locale "Connecting to terminal…" "Verbinde Terminal…"}}</p>
         </div>
-        <button class="button button-secondary" id="terminal-reconnect" type="button">Terminal neu verbinden</button>
+        <button class="button button-secondary" id="terminal-reconnect" type="button">{{tr .Locale "Reconnect terminal" "Terminal neu verbinden"}}</button>
       </div>
-      <div id="terminal" class="terminal-box" aria-label="Challenge terminal"></div>
+      <div id="terminal" class="terminal-box" aria-label="{{tr .Locale "Challenge terminal" "Aufgabenterminal"}}"></div>
     </section>
   </main>
 
@@ -127,7 +133,7 @@
     function initTerminalUi() {
       try {
         if (!window.Terminal || !window.FitAddon || !window.FitAddon.FitAddon) {
-          throw new Error('xterm assets nicht geladen');
+          throw new Error({{tr .Locale "Could not load xterm" "xterm konnte nicht geladen werden"}});
         }
 
         term = new window.Terminal({
@@ -155,9 +161,9 @@
         });
         return true;
       } catch (error) {
-        const msg = error && error.message ? error.message : 'Unbekannter Initialisierungsfehler';
-        setTerminalConnectionStatus(`Terminal-UI Fehler: ${msg}`, 'error');
-        terminalWrite(`[ck-train] Terminal-UI Fehler: ${msg}\n`);
+        const msg = error && error.message ? error.message : {{tr .Locale "Unknown initialization error" "Unbekannter Initialisierungsfehler"}};
+        setTerminalConnectionStatus(`{{tr .Locale "Terminal interface error" "Fehler in der Terminaloberfläche"}}: ${msg}`, 'error');
+        terminalWrite(`[ck-train] {{tr .Locale "Terminal interface error" "Fehler in der Terminaloberfläche"}}: ${msg}\n`);
         return false;
       }
     }
@@ -177,7 +183,7 @@
     }
 
     function connectTerminal() {
-      setTerminalConnectionStatus('Verbinde Terminal...', 'info');
+      setTerminalConnectionStatus({{tr .Locale "Connecting to terminal…" "Verbinde Terminal…"}}, 'info');
 
       if (connectTimeout) {
         window.clearTimeout(connectTimeout);
@@ -193,9 +199,9 @@
       try {
         socket = new WebSocket(wsUrl);
       } catch (error) {
-        const msg = error && error.message ? error.message : 'WebSocket konnte nicht erstellt werden';
-        setTerminalConnectionStatus(`Terminal-Fehler: ${msg}`, 'error');
-        terminalWrite(`\r\n[ck-train] WebSocket-Constructor Fehler: ${msg}\r\n`);
+        const msg = error && error.message ? error.message : {{tr .Locale "Could not create WebSocket" "WebSocket konnte nicht erstellt werden"}};
+        setTerminalConnectionStatus(`{{tr .Locale "Terminal error" "Terminal-Fehler"}}: ${msg}`, 'error');
+        terminalWrite(`\r\n[ck-train] {{tr .Locale "WebSocket initialization error" "Fehler beim Öffnen der WebSocket-Verbindung"}}: ${msg}\r\n`);
         return;
       }
 
@@ -203,16 +209,16 @@
 
       connectTimeout = window.setTimeout(() => {
         if (socket && socket.readyState === WebSocket.CONNECTING) {
-          setTerminalConnectionStatus(`Verbindung haengt (Timeout) zu ${window.location.host}.`, 'error');
-          terminalWrite('\r\n[ck-train] Timeout beim Verbinden. Bitte neu verbinden oder Browser-Konsole pruefen.\r\n');
+          setTerminalConnectionStatus(`{{tr .Locale "Connection timed out for" "Zeitüberschreitung beim Verbinden mit"}} ${window.location.host}.`, 'error');
+          terminalWrite('\r\n[ck-train] {{tr .Locale "Connection timed out. Reconnect or check the browser console." "Zeitüberschreitung. Verbinde dich erneut oder prüfe die Browserkonsole."}}\r\n');
           socket.close();
         }
       }, 12000);
 
       socket.addEventListener('open', () => {
         window.clearTimeout(connectTimeout);
-        terminalWrite('\r\n[ck-train] Verbunden.\r\n');
-        setTerminalConnectionStatus('Terminal verbunden', 'success');
+        terminalWrite('\r\n[ck-train] {{tr .Locale "Connected." "Verbunden."}}\r\n');
+        setTerminalConnectionStatus({{tr .Locale "Terminal connected" "Terminal verbunden"}}, 'success');
         sendResize();
       });
 
@@ -238,17 +244,17 @@
 
       socket.addEventListener('close', (event) => {
         window.clearTimeout(connectTimeout);
-        terminalWrite('\r\n[ck-train] Session beendet.\r\n');
+        terminalWrite('\r\n[ck-train] {{tr .Locale "Session ended." "Session beendet."}}\r\n');
         const code = event && typeof event.code === 'number' ? ` [code ${event.code}]` : '';
         const reason = event && event.reason ? ` (${event.reason})` : '';
-        setTerminalConnectionStatus(`Terminal getrennt${code}${reason}. Neu verbinden klicken.`, 'warning');
+        setTerminalConnectionStatus(`{{tr .Locale "Terminal disconnected" "Terminal getrennt"}}${code}${reason}. {{tr .Locale "Click Reconnect terminal." "Klicke auf „Terminal neu verbinden“."}}`, 'warning');
       });
 
       socket.addEventListener('error', () => {
         window.clearTimeout(connectTimeout);
-        terminalWrite('\r\n[ck-train] Terminal-Fehler. Bitte neu verbinden.\r\n');
+        terminalWrite('\r\n[ck-train] {{tr .Locale "Terminal error" "Terminal-Fehler"}}. {{tr .Locale "Please reconnect." "Bitte erneut verbinden."}}\r\n');
         const state = socket ? socket.readyState : -1;
-        setTerminalConnectionStatus(`Terminal-Fehler (state ${state}). Bitte neu verbinden.`, 'error');
+        setTerminalConnectionStatus(`{{tr .Locale "Terminal error" "Terminal-Fehler"}} (state ${state}). {{tr .Locale "Please reconnect." "Bitte erneut verbinden."}}`, 'error');
       });
     }
 
@@ -261,17 +267,17 @@
     });
 
     window.addEventListener('error', (event) => {
-      const msg = event && event.message ? event.message : 'Unbekannter Script-Fehler';
-      setTerminalConnectionStatus(`JavaScript-Fehler: ${msg}`, 'error');
-      terminalWrite(`\r\n[ck-train] JavaScript-Fehler: ${msg}\r\n`);
+      const msg = event && event.message ? event.message : {{tr .Locale "Unknown script error" "Unbekannter Skriptfehler"}};
+      setTerminalConnectionStatus(`{{tr .Locale "JavaScript error" "JavaScript-Fehler"}}: ${msg}`, 'error');
+      terminalWrite(`\r\n[ck-train] {{tr .Locale "JavaScript error" "JavaScript-Fehler"}}: ${msg}\r\n`);
     });
 
-    setTerminalConnectionStatus('JS geladen. Initialisiere Terminal...', 'info');
-    terminalWrite('[ck-train] JavaScript gestartet. Verbindungsaufbau folgt.\n');
+    setTerminalConnectionStatus({{tr .Locale "JavaScript loaded. Initializing terminal…" "JavaScript geladen. Terminal wird eingerichtet…"}}, 'info');
+    terminalWrite('[ck-train] {{tr .Locale "JavaScript started. Connecting…" "JavaScript gestartet. Verbindungsaufbau folgt."}}\n');
 
     if (!initTerminalUi()) {
-      setTerminalConnectionStatus('Terminal-UI Fehler: xterm nicht ladbar', 'error');
-      terminalWrite('[ck-train] xterm konnte nicht geladen werden, Text-Fallback aktiv.\n');
+      setTerminalConnectionStatus('{{tr .Locale "Terminal interface error" "Fehler in der Terminaloberfläche"}}: {{tr .Locale "could not load xterm" "xterm konnte nicht geladen werden"}}', 'error');
+      terminalWrite('[ck-train] {{tr .Locale "Could not load xterm. Using plain text." "xterm konnte nicht geladen werden. Die Ausgabe erfolgt als Text."}}\n');
     }
     connectTerminal();
 
@@ -279,7 +285,7 @@
       const response = await fetch(url, options);
       const payload = await response.json();
       if (!response.ok || payload.ok === false) {
-        throw new Error(payload.error || 'Unbekannter Fehler');
+        throw new Error(payload.error || {{tr .Locale "Unknown error" "Unbekannter Fehler"}});
       }
       return payload;
     }
@@ -292,6 +298,22 @@
       statusBox.appendChild(paragraph);
     }
 
+    // Keep the verifier protocol stable and translate its known diagnostics for display.
+    function displayDetail(text) {
+      if (document.documentElement.lang !== 'en') return text;
+      return text
+        .replace(/^([^ ]+\/.+) fehlt$/, '$1 is missing')
+        .replace(/^Feld (.+) nicht gefunden$/, 'Field $1 was not found')
+        .replace(/^Container (.+) nicht gefunden$/, 'Container $1 was not found')
+        .replace(/^erwartet (.+), gefunden (.*)$/, 'Expected $1, found $2')
+        .replace(/^verfuegbare Replikate: (\d+), erwartet mindestens (\d+)$/, 'Available replicas: $1, expected at least $2')
+        .replace(/^kein passender Service-Port (\d+) -> (\d+) gefunden$/, 'No matching Service port $1 → $2');
+    }
+
+    for (const detail of resultsList.querySelectorAll('li span')) {
+      detail.textContent = displayDetail(detail.textContent);
+    }
+
     function renderResults(results = []) {
       resultsList.innerHTML = '';
       for (const result of results) {
@@ -302,20 +324,25 @@
         item.appendChild(title);
         if (result.detail) {
           const detail = document.createElement('span');
-          detail.textContent = result.detail;
+          detail.textContent = displayDetail(result.detail);
           item.appendChild(detail);
         }
         resultsList.appendChild(item);
       }
     }
 
-    function renderContent(title, content) {
+    function renderContent(title, content, explanation) {
       contentBox.innerHTML = '';
       const heading = document.createElement('h3');
       heading.textContent = title;
       const pre = document.createElement('pre');
       pre.textContent = content;
       contentBox.appendChild(heading);
+      if (explanation) {
+        const description = document.createElement('p');
+        description.textContent = explanation;
+        contentBox.appendChild(description);
+      }
       contentBox.appendChild(pre);
     }
 
@@ -323,14 +350,14 @@
       try {
         if (action === 'start' || action === 'reset') {
           await callJson(`/api/challenges/${challengeId}/${action}`, { method: 'POST' });
-          renderStatus(action === 'start' ? 'Challenge vorbereitet. Du kannst jetzt im Cluster arbeiten.' : 'Challenge wurde auf den Ausgangszustand zurueckgesetzt.', 'info');
+          renderStatus(action === 'start' ? {{tr .Locale "Challenge ready. You can now work in the cluster." "Challenge vorbereitet. Du kannst jetzt im Cluster arbeiten."}} : {{tr .Locale "The challenge has been reset." "Die Aufgabe wurde auf den Ausgangszustand zurückgesetzt."}}, 'info');
           renderResults([]);
           return;
         }
 
         if (action === 'verify') {
           const payload = await callJson(`/api/challenges/${challengeId}/verify`, { method: 'POST' });
-          renderStatus(payload.solved ? 'Alle Checks bestanden.' : 'Nicht alle Checks sind bestanden.', payload.solved ? 'success' : 'warning');
+          renderStatus(payload.solved ? {{tr .Locale "All checks passed." "Alle Checks bestanden."}} : {{tr .Locale "Some checks failed." "Nicht alle Checks sind bestanden."}}, payload.solved ? 'success' : 'warning');
           renderResults(payload.results);
           return;
         }
@@ -338,16 +365,16 @@
         if (action === 'hint') {
           const level = Number(hintLevel) + 1;
           if (!Number.isInteger(level) || level < 1) {
-            throw new Error('ungueltiger Hinweis-Level');
+            throw new Error({{tr .Locale "Invalid hint level" "Ungültige Hinweisstufe"}});
           }
           const payload = await callJson(`/api/challenges/${challengeId}/hints/${level}`);
-          renderContent(`Hinweis ${payload.level}: ${payload.title}`, payload.content);
+          renderContent(`{{tr .Locale "Hint" "Hinweis"}} ${payload.level}: ${payload.title}`, payload.content);
           return;
         }
 
         if (action === 'solution') {
           const payload = await callJson(`/api/challenges/${challengeId}/solution`);
-          renderContent('Referenzloesung', payload.content);
+          renderContent({{tr .Locale "Reference solution" "Musterlösung"}}, payload.content, payload.explanation);
         }
       } catch (error) {
         renderStatus(error.message, 'error');

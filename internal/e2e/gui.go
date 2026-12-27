@@ -437,7 +437,11 @@ func (g *guiChannel) Start(parent context.Context, env channelEnv) error {
 		return errors.New("gui_browser_start_failed")
 	}
 	if err := runBoundedBrowserInit(channelCtx, guiBrowserStartupTimeout, func() error {
-		_, err := browserCall(channelCtx, network.Enable, network.EnableParams{})
+		if _, err := browserCall(channelCtx, network.Enable, network.EnableParams{}); err != nil {
+			return err
+		}
+		// Keep the playability assertions and media allowlist independent of host language.
+		_, err := browserCall(channelCtx, network.SetCookie, network.SetCookieParams{URL: expectedURL, Path: "/", Name: "cktrain_lang", Value: "de"})
 		return err
 	}); err != nil {
 		_ = g.Close(context.Background())

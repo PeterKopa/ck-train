@@ -116,6 +116,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	locale := s.requestLocale(w, r)
 	select {
 	case s.terminalSem <- struct{}{}:
 	default:
@@ -360,6 +361,16 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		"[ck-train] TAB-Completion fuer Kommandos und kubectl ist aktiviert.\r\n",
 		"[ck-train] Session startet in leerer Sandbox: " + sandboxDir + "\r\n",
 		"[ck-train] Die Shell-Funktionen (rbash, Wrapper, Vim-Restricted) sind Lernkontrollen und keine Betriebssystem-Isolation; die Session laeuft unter demselben Benutzer wie der Server.\r\n\r\n",
+	}
+	if locale.active == "en" {
+		greetings = []string{
+			"[ck-train] Terminal ready. Available tools include kubectl, vim (or vi) and ls (sandbox only).\r\n",
+			"[ck-train] kubectl uses a dedicated training kubeconfig. Context, endpoint, TLS and credential overrides and configuration changes are blocked.\r\n",
+			"[ck-train] Save files with '... | tee file.yaml'. Restricted bash blocks > redirection.\r\n",
+			"[ck-train] Press Tab to complete commands and kubectl arguments.\r\n",
+			"[ck-train] Session starts in an empty sandbox: " + sandboxDir + "\r\n",
+			"[ck-train] The shell restrictions are learning aids. They provide no OS isolation. This session runs as the same user as the server.\r\n\r\n",
+		}
 	}
 	for _, line := range greetings {
 		select {

@@ -661,41 +661,62 @@ func TestMaterializeRejectsUnsafeDestination(t *testing.T) {
 }
 
 func TestPlanFixtureLocalizedText(t *testing.T) {
-	const id = "basic-workload"
-	root := copyShippedChallenge(t, id)
-	path := filepath.Join(root, id, "challenge.yaml")
-	content := readFileString(t, path)
-	for _, pair := range [][2]string{
-		{"  difficulty:", "  titleI18n: {en: 'Task exam-basic', de: 'Übung exam-basic'}\n  difficulty:"},
-		{"  instructions:", "  summaryI18n: {en: 'Use exam-basic', de: 'Nutze exam-basic'}\n  instructionsI18n: {en: ['Use exam-basic'], de: ['Öffne exam-basic', 'Prüfe exam-basic']}\n  instructions:"},
-		{"      file: hints/", "      titleI18n: {en: 'Hint exam-basic', de: 'Tipp exam-basic'}\n      textI18n: {en: 'Inspect exam-basic', de: 'Prüfe exam-basic'}\n      file: hints/"},
-		{"  solution:\n", "  solution:\n    explanationI18n: {en: 'Apply in exam-basic', de: 'In exam-basic anwenden'}\n"},
-		{"      resource:", "      messageI18n: {en: 'Check exam-basic', de: 'Namespace exam-basic existiert'}\n      resource:"},
+	root := filepath.Join(repoRootForTest(t), "challenges")
+	registry, err := challenges.LoadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, original := range map[string]string{
+		"basic-workload":    "exam-basic",
+		"broken-deployment": "exam-repair",
 	} {
-		content = strings.ReplaceAll(content, pair[0], pair[1])
-	}
-	overwriteFile(t, path, content)
-	const ns = "ck-train-e2e-localized"
-	plan, err := planFixture(fixtureOptions{ChallengesDir: root, ChallengeID: id, Namespace: ns})
-	if err != nil {
-		t.Fatal(err)
-	}
-	prepared, err := plan.materialize(filepath.Join(t.TempDir(), "challenges"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := prepared.Challenge
-	spec := c.Spec
-	got := []string{c.Metadata.TitleI18n["en"], c.Metadata.TitleI18n["de"], spec.SummaryI18n["en"],
-		spec.Hints[0].TitleI18n["de"], spec.Hints[0].TextI18n["en"], spec.Solution.ExplanationI18n["en"], spec.Checks[0].MessageI18n["de"]}
-	want := []string{"Task " + ns, "Übung " + ns, "Use " + ns, "Tipp " + ns, "Inspect " + ns, "Apply in " + ns, "Namespace " + ns + " existiert"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("localized text = %q, want %q", got, want)
-	}
-	if !reflect.DeepEqual(spec.InstructionsI18n["de"], []string{"Öffne " + ns, "Prüfe " + ns}) {
-		t.Fatalf("instructions = %v", spec.InstructionsI18n)
-	}
-	if spec.Checks[0].Resource.Name != ns || spec.Solution.File != "solution/solution.yaml" || spec.Hints[0].File != "hints/level1.md" {
-		t.Fatal("unexpected resource or content paths")
+		t.Run(id, func(t *testing.T) {
+			source, ok := registry.Get(id)
+			if !ok {
+				t.Fatalf("missing shipped challenge %q", id)
+			}
+			const ns = "ck-train-e2e-localized"
+			plan, err := planFixture(fixtureOptions{ChallengesDir: root, ChallengeID: id, Namespace: ns})
+			if err != nil {
+				t.Fatal(err)
+			}
+			prepared, err := plan.materialize(filepath.Join(t.TempDir(), "challenges"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := prepared.Challenge
+			checkText := func(field string, before, after challenges.LocalizedText) {
+				t.Helper()
+				for _, locale := range []string{"de", "en"} {
+					want := strings.ReplaceAll(before[locale], original, ns)
+					if want == "" || after[locale] != want {
+						t.Errorf("%s.%s = %q, want %q", field, locale, after[locale], want)
+					}
+				}
+			}
+			checkText("title", source.Metadata.TitleI18n, c.Metadata.TitleI18n)
+			checkText("summary", source.Spec.SummaryI18n, c.Spec.SummaryI18n)
+			checkText("explanation", source.Spec.Solution.ExplanationI18n, c.Spec.Solution.ExplanationI18n)
+			for _, locale := range []string{"de", "en"} {
+				steps := strings.Join(source.Spec.InstructionsI18n[locale], "\n")
+				want := strings.ReplaceAll(steps, original, ns)
+				if got := strings.Join(c.Spec.InstructionsI18n[locale], "\n"); got != want || !strings.Contains(got, ns) {
+					t.Errorf("instructions.%s = %q, want %q", locale, got, want)
+				}
+			}
+			for i, hint := range source.Spec.Hints {
+				checkText(hint.File+" title", hint.TitleI18n, c.Spec.Hints[i].TitleI18n)
+				checkText(hint.File+" text", hint.TextI18n, c.Spec.Hints[i].TextI18n)
+				if c.Spec.Hints[i].File != hint.File {
+					t.Errorf("hint file changed: %q", hint.File)
+				}
+			}
+			for i, check := range source.Spec.Checks {
+				checkText(check.ID, check.MessageI18n, c.Spec.Checks[i].MessageI18n)
+			}
+			if c.Spec.Solution.File != source.Spec.Solution.File {
+				t.Errorf("solution file changed: %q", c.Spec.Solution.File)
+			}
+		})
 	}
 }

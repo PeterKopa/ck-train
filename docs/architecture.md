@@ -71,6 +71,7 @@ xterm.js terminal and a thin UI layer.
 
 | File | Responsibility |
 |------|----------------|
+| `locale.go` | [Language selection](api.md#language-selection), preference cookie and per-request display text |
 | `server.go` | Route registration, request handlers, logging, request IDs, and security headers |
 | `origin.go` | Same-origin request-source checks for HTTP and WebSocket |
 | `terminal.go` | WebSocket handler that spawns a restricted bash pty with a per-session training kubeconfig |

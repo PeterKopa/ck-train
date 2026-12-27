@@ -515,6 +515,15 @@ namespace by UID even on test failure. Confirm each log reports removal and
 check `kubectl get namespaces` after both runs. The existing `exam-basic`
 exercise and saved progress stay untouched.
 
+### Language tests
+
+Run `go test ./internal/app -run 'Test(RequestLocale|LanguageSwitch|LocalizedChallengeAPI)'`
+to check language precedence, both translations and persistence. The GoDog
+scenario in `internal/app/testdata/language.feature` uses the real HTTP
+handlers with a temporary progress file and requires no cluster.
+The live GUI playability suite requests German explicitly so its terminal
+and status assertions stay stable across browser environments.
+
 ### E2E playability suite
 
 The opt-in E2E suite lives in `internal/e2e` and drives each challenge
@@ -968,6 +977,7 @@ To add a new check type:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `CKTRAIN_DEFAULT_LOCALE` | `en` | Default language (`en` or `de`) when neither the browser nor the user selects one |
 | `CKTRAIN_KIND_CLUSTER` | `<repo-directory>-kind` | Kind cluster name used by Tilt, Make, the app, and the E2E suite; must match `[A-Za-z0-9._-]+` |
 | `KIND_CLUSTER_NAME` | unset | Direct Make/Tilt override with higher precedence than `CKTRAIN_KIND_CLUSTER`; must match `[A-Za-z0-9._-]+` |
 | `E2E_CONCURRENCY` | `1` | Maximum active E2E Examples across all features; positive integer |

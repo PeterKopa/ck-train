@@ -30,9 +30,11 @@ import (
 var embeddedFiles embed.FS
 
 type Config struct {
-	Address       string
-	ChallengesDir string
-	ProgressFile  string
+	DefaultLocale  string
+	EnabledLocales []string
+	Address        string
+	ChallengesDir  string
+	ProgressFile   string
 }
 
 type Server struct {
@@ -69,6 +71,8 @@ type challengeVerifier interface {
 }
 
 type challengeListPageData struct {
+	Locale     string
+	Languages  []string
 	Challenges []challengeListItem
 	CSPNonce   string
 }
@@ -79,6 +83,8 @@ type challengeListItem struct {
 }
 
 type challengePageData struct {
+	Locale    string
+	Languages []string
 	Challenge challenges.Challenge
 	Progress  progress.Entry
 	CSPNonce  string
@@ -111,7 +117,7 @@ func NewServer(config Config) (*Server, error) {
 		return nil, err
 	}
 
-	templates, err := template.ParseFS(embeddedFiles, "templates/*.html")
+	templates, err := parseTemplates()
 	if err != nil {
 		return nil, err
 	}
@@ -421,17 +427,20 @@ func (s *Server) verifierFor(target *kube.Target) (challengeVerifier, error) {
 
 func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 	ensureRequestID(w, r)
+	s.requestLocale(w, r)
 	http.Redirect(w, r, "/challenges", http.StatusSeeOther)
 }
 
 func (s *Server) handleChallenges(w http.ResponseWriter, r *http.Request) {
 	ensureRequestID(w, r)
-	items := make([]challengeListItem, 0, len(s.challenges.List()))
-	for _, challenge := range s.challenges.List() {
-		items = append(items, challengeListItem{Challenge: challenge, Progress: s.progress.Get(challenge.Metadata.ID)})
+	locale := s.requestLocale(w, r)
+	list := s.challenges.List()
+	items := make([]challengeListItem, 0, len(list))
+	for _, challenge := range list {
+		items = append(items, challengeListItem{Challenge: locale.challenge(challenge), Progress: s.progress.Get(challenge.Metadata.ID)})
 	}
 
-	s.render(w, r, "index", challengeListPageData{Challenges: items, CSPNonce: cspNonceFromRequest(r)})
+	s.render(w, r, "index", challengeListPageData{Locale: locale.active, Languages: s.languages(), Challenges: items, CSPNonce: cspNonceFromRequest(r)})
 }
 
 func (s *Server) handleChallenge(w http.ResponseWriter, r *http.Request) {
@@ -442,7 +451,10 @@ func (s *Server) handleChallenge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.render(w, r, "challenge", challengePageData{Challenge: challenge, Progress: s.progress.Get(challenge.Metadata.ID), CSPNonce: cspNonceFromRequest(r)})
+	locale := s.requestLocale(w, r)
+	entry := s.progress.Get(challenge.Metadata.ID)
+	entry.LastResults = locale.results(challenge, entry.LastResults)
+	s.render(w, r, "challenge", challengePageData{Locale: locale.active, Languages: s.languages(), Challenge: locale.challenge(challenge), Progress: entry, CSPNonce: cspNonceFromRequest(r)})
 }
 
 func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
@@ -521,7 +533,8 @@ func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "solved": solved, "results": results})
+	locale := s.requestLocale(w, r)
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "solved": solved, "results": locale.results(challenge, savedResults)})
 }
 
 func (s *Server) handleHint(w http.ResponseWriter, r *http.Request) {
@@ -559,7 +572,8 @@ func (s *Server) handleHint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "level": level, "title": hint.Title, "content": content})
+	locale := s.requestLocale(w, r)
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "level": level, "title": locale.text(hint.TitleI18n, hint.Title), "content": locale.text(hint.TextI18n, content)})
 }
 
 func (s *Server) handleSolution(w http.ResponseWriter, r *http.Request) {
@@ -587,7 +601,12 @@ func (s *Server) handleSolution(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "content": content})
+	locale := s.requestLocale(w, r)
+	response := map[string]any{"ok": true, "content": content}
+	if explanation := locale.text(challenge.Spec.Solution.ExplanationI18n, ""); explanation != "" {
+		response["explanation"] = explanation
+	}
+	s.writeJSON(w, http.StatusOK, response)
 }
 
 func (s *Server) startChallenge(ctx context.Context, challenge challenges.Challenge) error {
