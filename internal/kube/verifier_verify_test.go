@@ -38,6 +38,7 @@ func newFakeVerifier(objects ...runtime.Object) (*Verifier, *fake.FakeDynamicCli
 	mapper.Add(core.WithKind("ConfigMap"), meta.RESTScopeNamespace)
 	mapper.Add(core.WithKind("Secret"), meta.RESTScopeNamespace)
 	mapper.Add(core.WithKind("Service"), meta.RESTScopeNamespace)
+	mapper.Add(core.WithKind("Pod"), meta.RESTScopeNamespace)
 	mapper.Add(apps.WithKind("Deployment"), meta.RESTScopeNamespace)
 
 	client := fake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)
@@ -228,6 +229,18 @@ func secretFixture(data, binaryData map[string]any) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: object}
 }
 
+func podFixture(conditions []any) *unstructured.Unstructured {
+	status := map[string]any{"phase": "Running"}
+	if conditions != nil {
+		status["conditions"] = conditions
+	}
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Pod",
+		"metadata": map[string]any{"name": "web", "namespace": "exam-basic"},
+		"status":   status,
+	}}
+}
+
 func TestVerifyKeyPresence(t *testing.T) {
 	t.Parallel()
 	configMap := challenges.ResourceRef{APIVersion: "v1", Kind: "ConfigMap", Namespace: "exam-basic", Name: "web"}
@@ -376,6 +389,117 @@ func TestVerifyKeyPresence(t *testing.T) {
 	}
 }
 
+func TestVerifyPodReady(t *testing.T) {
+	t.Parallel()
+	pod := challenges.ResourceRef{APIVersion: "v1", Kind: "Pod", Namespace: "exam-basic", Name: "web"}
+	check := challenges.Check{ID: "pod-ready", Type: "pod_ready", Message: "Pod ist bereit", Resource: pod}
+	condition := func(condType, status string) map[string]any {
+		return map[string]any{"type": condType, "status": status}
+	}
+
+	for _, tc := range []struct {
+		name       string
+		conditions []any
+	}{
+		{"ready true", []any{condition("Ready", "True")}},
+		{"ready true after unrelated conditions", []any{
+			condition("Initialized", "True"),
+			condition("ContainersReady", "False"),
+			condition("Ready", "True"),
+		}},
+		{"duplicate ready with later true", []any{
+			condition("Ready", "False"),
+			condition("Ready", "True"),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, _ := newFakeVerifier(podFixture(tc.conditions))
+			results, err := v.Verify(t.Context(), []challenges.Check{check})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := Result{ID: check.ID, Type: check.Type, Message: check.Message, Passed: true}
+			if len(results) != 1 || results[0] != want {
+				t.Errorf("got %+v, want one passing result %+v", results, want)
+			}
+		})
+	}
+
+	podWithConditions := func(conditions any) *unstructured.Unstructured {
+		object := podFixture(nil)
+		if conditions != nil {
+			object.Object["status"].(map[string]any)["conditions"] = conditions
+		}
+		return object
+	}
+	for _, tc := range []struct {
+		name       string
+		conditions any
+		detail     string
+	}{
+		{"ready false", []any{condition("Ready", "False")}, "Pod/web: Ready erwartet True, gefunden False"},
+		{"ready unknown", []any{condition("Ready", "Unknown")}, "Pod/web: Ready erwartet True, gefunden Unknown"},
+		{"conditions absent", nil, "Pod/web: keine Statusbedingungen vorhanden"},
+		{"conditions empty", []any{}, "Pod/web: keine Statusbedingungen vorhanden"},
+		{"conditions not a list", "invalid", "Pod/web: keine Statusbedingungen vorhanden"},
+		{"running without ready", []any{condition("ContainersReady", "True")}, "Pod/web: Bedingung Ready nicht gefunden"},
+		{"ready status absent", []any{map[string]any{"type": "Ready"}}, "Pod/web: Ready-Status fehlt oder ist ungültig"},
+		{"ready status empty", []any{condition("Ready", "")}, "Pod/web: Ready-Status fehlt oder ist ungültig"},
+		{"ready status boolean", []any{map[string]any{"type": "Ready", "status": true}}, "Pod/web: Ready-Status fehlt oder ist ungültig"},
+		{"duplicate ready without true", []any{condition("Initialized", "True"), condition("Ready", "False"), condition("Ready", "Unknown")}, "Pod/web: Ready erwartet True, gefunden False"},
+		{"lowercase true status", []any{condition("Ready", "true")}, "Pod/web: Ready erwartet True, gefunden true"},
+		{"lowercase ready type", []any{condition("ready", "True")}, "Pod/web: Bedingung Ready nicht gefunden"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, _ := newFakeVerifier(podWithConditions(tc.conditions))
+			verifyMismatch(t, v, check, tc.detail)
+		})
+	}
+
+	t.Run("other namespace", func(t *testing.T) {
+		v, _ := newFakeVerifier(podFixture([]any{condition("Ready", "True")}))
+		other := pod
+		other.Namespace = "other"
+		verifyMismatch(t, v, challenges.Check{Type: "pod_ready", Resource: other}, "Pod/web fehlt")
+	})
+
+	for _, tc := range []struct {
+		name    string
+		check   challenges.Check
+		objects []runtime.Object
+		wantErr string
+	}{
+		{
+			name:    "pod check without namespace",
+			check:   challenges.Check{ID: "key", Type: "pod_ready", Resource: challenges.ResourceRef{APIVersion: "v1", Kind: "Pod", Name: "web"}},
+			objects: []runtime.Object{podFixture([]any{condition("Ready", "True")})},
+			wantErr: "resource Pod/web requires a namespace",
+		},
+		{
+			name:    "pod check against configmap",
+			check:   challenges.Check{ID: "key", Type: "pod_ready", Resource: challenges.ResourceRef{APIVersion: "v1", Kind: "ConfigMap", Namespace: "exam-basic", Name: "web"}},
+			objects: []runtime.Object{configMapFixture(map[string]any{"app.conf": "value"}, nil)},
+			wantErr: "check key: pod_ready requires resource v1/Pod, got v1/ConfigMap",
+		},
+		{
+			name:    "pod check with non-core api version",
+			check:   challenges.Check{ID: "key", Type: "pod_ready", Resource: challenges.ResourceRef{APIVersion: "apps/v1", Kind: "Pod", Namespace: "exam-basic", Name: "web"}},
+			wantErr: "check key: pod_ready requires resource v1/Pod, got apps/v1/Pod",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, client := newFakeVerifier(tc.objects...)
+			results, err := v.Verify(t.Context(), []challenges.Check{tc.check})
+			if err == nil || err.Error() != tc.wantErr || results != nil {
+				t.Errorf("got %+v, %v, want no results and error %q", results, err, tc.wantErr)
+			}
+			if actions := client.Actions(); len(actions) != 0 {
+				t.Errorf("got %d fake client actions, want none", len(actions))
+			}
+		})
+	}
+}
+
 func TestVerifyResourceErrors(t *testing.T) {
 	t.Parallel()
 	namespace := challenges.Check{
@@ -386,6 +510,7 @@ func TestVerifyResourceErrors(t *testing.T) {
 	service := challenges.ResourceRef{APIVersion: "v1", Kind: "Service", Namespace: "exam-basic", Name: "web"}
 	configMap := challenges.ResourceRef{APIVersion: "v1", Kind: "ConfigMap", Namespace: "exam-basic", Name: "web"}
 	secretRef := challenges.ResourceRef{APIVersion: "v1", Kind: "Secret", Namespace: "exam-basic", Name: "web"}
+	pod := challenges.ResourceRef{APIVersion: "v1", Kind: "Pod", Namespace: "exam-basic", Name: "web"}
 	for _, check := range []challenges.Check{
 		{Type: "resource_exists", Resource: deployment},
 		{Type: "field_equals", Resource: deployment, Field: "spec.replicas", Value: 3},
@@ -394,6 +519,7 @@ func TestVerifyResourceErrors(t *testing.T) {
 		{Type: "service_port", Resource: service, Port: 80, TargetPort: 80},
 		{Type: "configmap_key_exists", Resource: configMap, Key: "app.conf"},
 		{Type: "secret_key_exists", Resource: secretRef, Key: "app.conf"},
+		{Type: "pod_ready", Resource: pod},
 	} {
 		t.Run(check.Type+"/not found", func(t *testing.T) {
 			v, _ := newFakeVerifier(namespaceFixture())

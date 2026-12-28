@@ -157,6 +157,7 @@ Check types available in the current MVP:
 - `field_equals`
 - `container_image`
 - `deployment_available`
+- `pod_ready`
 - `service_port`
 - `configmap_key_exists`
 - `secret_key_exists`

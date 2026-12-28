@@ -498,6 +498,174 @@ spec:
 	}
 }
 
+func TestLoadDirPodReady(t *testing.T) {
+	t.Parallel()
+
+	originalBlock := `    - id: c1
+      type: resource_exists
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Namespace
+        name: default
+`
+
+	tests := []struct {
+		name         string
+		check        string
+		wantErr      string
+		wantResource ResourceRef
+	}{
+		{
+			name: "valid pod_ready with namespace",
+			check: `    - id: c1
+      type: pod_ready
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Pod
+        namespace: exam-basic
+        name: web
+`,
+			wantResource: ResourceRef{APIVersion: "v1", Kind: "Pod", Namespace: "exam-basic", Name: "web"},
+		},
+		{
+			name: "omitted namespace accepted",
+			check: `    - id: c1
+      type: pod_ready
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Pod
+        name: web
+`,
+			wantResource: ResourceRef{APIVersion: "v1", Kind: "Pod", Name: "web"},
+		},
+		{
+			name: "wrong kind accepted",
+			check: `    - id: c1
+      type: pod_ready
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: ConfigMap
+        namespace: exam-basic
+        name: web
+`,
+			wantResource: ResourceRef{APIVersion: "v1", Kind: "ConfigMap", Namespace: "exam-basic", Name: "web"},
+		},
+		{
+			name: "wrong apiVersion accepted",
+			check: `    - id: c1
+      type: pod_ready
+      message: msg
+      resource:
+        apiVersion: apps/v1
+        kind: Pod
+        namespace: exam-basic
+        name: web
+`,
+			wantResource: ResourceRef{APIVersion: "apps/v1", Kind: "Pod", Namespace: "exam-basic", Name: "web"},
+		},
+		{
+			name: "missing resource apiVersion rejected",
+			check: `    - id: c1
+      type: pod_ready
+      message: msg
+      resource:
+        kind: Pod
+        namespace: exam-basic
+        name: web
+`,
+			wantErr: "check c1: resource apiVersion is required",
+		},
+		{
+			name: "missing resource kind rejected",
+			check: `    - id: c1
+      type: pod_ready
+      message: msg
+      resource:
+        apiVersion: v1
+        namespace: exam-basic
+        name: web
+`,
+			wantErr: "check c1: resource kind and name are required",
+		},
+		{
+			name: "missing resource name rejected",
+			check: `    - id: c1
+      type: pod_ready
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Pod
+        namespace: exam-basic
+`,
+			wantErr: "check c1: resource kind and name are required",
+		},
+		{
+			name: "whitespace message rejected",
+			check: `    - id: c1
+      type: pod_ready
+      message: "   "
+      resource:
+        apiVersion: v1
+        kind: Pod
+        namespace: exam-basic
+        name: web
+`,
+			wantErr: "check c1: message is required",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			dir := filepath.Join(root, "pod-ready")
+			writeChallengeFixture(t, dir, "pod-ready", "c1")
+			path := filepath.Join(dir, "challenge.yaml")
+			data, err := os.ReadFile(path) //nolint:gosec // path is a test-controlled temp file.
+			if err != nil {
+				t.Fatalf("read challenge fixture: %v", err)
+			}
+			if !strings.Contains(string(data), originalBlock) {
+				t.Fatal("challenge fixture is missing the expected resource_exists check block")
+			}
+			modified := strings.Replace(string(data), originalBlock, tc.check, 1)
+			if err := os.WriteFile(path, []byte(modified), 0o600); err != nil { //nolint:gosec // path is a test-controlled temp file.
+				t.Fatalf("write challenge yaml: %v", err)
+			}
+
+			registry, err := LoadDir(root)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("load challenge: %v", err)
+			}
+			challenge, ok := registry.Get("pod-ready")
+			if !ok {
+				t.Fatal("expected challenge to be loaded")
+			}
+			if len(challenge.Spec.Checks) != 1 {
+				t.Fatalf("expected 1 check, got %d", len(challenge.Spec.Checks))
+			}
+			check := challenge.Spec.Checks[0]
+			if check.ID != "c1" || check.Type != "pod_ready" || check.Message != "msg" {
+				t.Fatalf("expected (c1, pod_ready, msg), got (%q, %q, %q)", check.ID, check.Type, check.Message)
+			}
+			if check.Resource != tc.wantResource {
+				t.Fatalf("expected resource %+v, got %+v", tc.wantResource, check.Resource)
+			}
+		})
+	}
+}
+
 func TestLoadDirValidatesSchemaIdentityFields(t *testing.T) {
 	t.Parallel()
 

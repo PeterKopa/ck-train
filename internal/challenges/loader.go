@@ -180,7 +180,7 @@ func validateCheck(check Check, seenIDs map[string]struct{}) error {
 	}
 
 	switch check.Type {
-	case "resource_exists":
+	case "resource_exists", "pod_ready":
 		return nil
 	case "field_equals":
 		if check.Field == "" {

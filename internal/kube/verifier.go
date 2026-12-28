@@ -162,6 +162,49 @@ func (v *Verifier) evaluate(ctx context.Context, check challenges.Check) (bool, 
 		return v.evaluateDataKey(ctx, check, "ConfigMap")
 	case "secret_key_exists":
 		return v.evaluateDataKey(ctx, check, "Secret")
+	case "pod_ready":
+		if check.Resource.APIVersion != "v1" || check.Resource.Kind != "Pod" {
+			return false, "", fmt.Errorf("check %s: %s requires resource v1/%s, got %s/%s", check.ID, check.Type, "Pod", check.Resource.APIVersion, check.Resource.Kind)
+		}
+
+		obj, exists, err := v.fetch(ctx, check.Resource)
+		if err != nil {
+			return false, "", err
+		}
+		if !exists {
+			return false, fmt.Sprintf("%s/%s fehlt", check.Resource.Kind, check.Resource.Name), nil
+		}
+
+		rawConditions, ok := lookupField(obj.Object, "status.conditions")
+		conditions, isList := rawConditions.([]any)
+		if !ok || !isList || len(conditions) == 0 {
+			return false, fmt.Sprintf("%s/%s: keine Statusbedingungen vorhanden", check.Resource.Kind, check.Resource.Name), nil
+		}
+
+		var firstReady map[string]any
+		for _, item := range conditions {
+			condition, ok := item.(map[string]any)
+			if !ok || condition["type"] != "Ready" {
+				continue
+			}
+			if firstReady == nil {
+				firstReady = condition
+			}
+			if status, ok := condition["status"].(string); ok && status == "True" {
+				return true, "", nil
+			}
+		}
+
+		if firstReady == nil {
+			return false, fmt.Sprintf("%s/%s: Bedingung Ready nicht gefunden", check.Resource.Kind, check.Resource.Name), nil
+		}
+
+		status, ok := firstReady["status"].(string)
+		if !ok || status == "" {
+			return false, fmt.Sprintf("%s/%s: Ready-Status fehlt oder ist ungültig", check.Resource.Kind, check.Resource.Name), nil
+		}
+
+		return false, fmt.Sprintf("%s/%s: Ready erwartet True, gefunden %s", check.Resource.Kind, check.Resource.Name, status), nil
 	default:
 		return false, "", fmt.Errorf("unsupported check type %q", check.Type)
 	}
