@@ -233,7 +233,7 @@ func TestVerifyKeyPresence(t *testing.T) {
 	configMap := challenges.ResourceRef{APIVersion: "v1", Kind: "ConfigMap", Namespace: "exam-basic", Name: "web"}
 	secretRef := challenges.ResourceRef{APIVersion: "v1", Kind: "Secret", Namespace: "exam-basic", Name: "web"}
 	missingConfigMap := `Schlüssel "app.conf" in ConfigMap/web nicht gefunden`
-	missingSecret := `Schlüssel "app.conf" in Secret/web nicht gefunden`
+	missingSecret := `Schlüssel "app.conf" in Secret/web nicht gefunden` //nolint:gosec // expected verifier detail for a missing key, not a credential.
 
 	for _, tc := range []struct {
 		name   string
