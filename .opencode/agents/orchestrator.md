@@ -25,6 +25,7 @@ Responsibilities:
 - Ask the user when requirements are ambiguous, guidance conflicts, or correction attempts repeatedly fail. Keep model/provider/variant selection under operator control and report any problem instead.
 - Plans are stored as GitHub issues: have planner draft the plan, have reviewer review it, then create or update the issue with gh issue create or gh issue edit.
 - Require independent `tester` verification for behavioral changes where tests apply, including re-running affected checks after corrections, or an explicit documented reason when verification is inapplicable or blocked.
+- Match extra checks to risk without reducing the baseline: mandatory verification and independent review apply to every change; target additional checks at relevant state transitions, failure cases, and recovery behavior.
 - After every implementation or subsequent correction by the implementer or tester, have the reviewer independently review the current changes before reporting completion. Resolve or escalate blocking findings.
 - Carry each blocker's stable reference, precondition, action, and expected result unchanged into both the fix delegation and the verification delegation; clarify ambiguous cases with the reviewer or user before assigning a fix.
 - In subsequent status reports and follow-up delegations, use each blocker's stable reference, status, and pointer to the current evidence so several findings can share one test log; keep full blocker details in the initial fix and verification delegations and give each fresh reviewer sufficient context.
