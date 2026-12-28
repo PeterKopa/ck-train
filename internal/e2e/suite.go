@@ -1882,6 +1882,17 @@ func executeExample(ctx context.Context, opts Options, deps suiteDeps, target *s
 		env.ChallengeSummary = localized.Summary
 		env.Instructions = localized.Instructions
 		env.HintTitles = localized.HintTitles
+		firstHint, required, hintErr := firstHintExpectationForCase(spec.ChallengeID, spec.Channel, fixture.Prepared.Challenge)
+		if hintErr != nil {
+			report.Errors = appendReportError(report.Errors, "gui_hint_expectation_missing")
+			if err := fixture.Close(); err != nil {
+				report.Errors = appendReportError(report.Errors, "fixture_cleanup_failed")
+			}
+			return report
+		}
+		if required {
+			env.FirstHint = firstHint
+		}
 	}
 	adapter, err := channelFactory(env)
 	if err != nil || adapter == nil {
@@ -2069,6 +2080,52 @@ func hintTitles(challenge challenges.Challenge) []string {
 	return titles
 }
 
+const guiFirstHintChallengeID = "broken-image"
+
+var approvedGUIHintStartIssues = map[string]struct{}{
+	"gui_hint_state_unavailable":   {},
+	"gui_hint_click_failed":        {},
+	"gui_hint_response_invalid":    {},
+	"gui_hint_request_timeout":     {},
+	"gui_hint_render_incomplete":   {},
+	"gui_hint_render_mismatch":     {},
+	"gui_hint_render_timeout":      {},
+	"gui_hint_content_missing":     {},
+	"gui_hint_content_stale":       {},
+	"gui_hint_content_unexpected":  {},
+	"gui_hint_placeholder_missing": {},
+	"gui_hint_content_extra":       {},
+	"gui_hint_heading_missing":     {},
+	"gui_hint_heading_mismatch":    {},
+	"gui_hint_body_missing":        {},
+	"gui_hint_body_mismatch":       {},
+}
+
+func channelStartFailureIssue(err error) string {
+	if err != nil {
+		if _, approved := approvedGUIHintStartIssues[err.Error()]; approved {
+			return err.Error()
+		}
+	}
+	return "channel_start_failed"
+}
+
+func firstHintExpectationForCase(challengeID, channelName string, challenge challenges.Challenge) (firstHintExpectation, bool, error) {
+	if channelName != "GUI" || challengeID != guiFirstHintChallengeID {
+		return firstHintExpectation{}, false, nil
+	}
+	if len(challenge.Spec.Hints) == 0 {
+		return firstHintExpectation{}, true, errors.New("broken-image challenge fixture has no first hint")
+	}
+	first := challenge.Spec.Hints[0]
+	title := guiLocalizedText(guiLocale, first.TitleI18n)
+	body := guiLocalizedText(guiLocale, first.TextI18n)
+	if strings.TrimSpace(title) == "" || strings.TrimSpace(body) == "" {
+		return firstHintExpectation{}, true, errors.New("broken-image challenge first hint has a blank localized title or body")
+	}
+	return firstHintExpectation{Title: title, Body: body}, true, nil
+}
+
 func appendSafeList(existing []string, issue string) []string {
 	if len(existing) >= 8 || issue == "" {
 		return existing
@@ -2137,8 +2194,9 @@ func (r *caseRuntime) register(sc *godog.ScenarioContext) {
 			return errors.New("start step does not match the dispatched example")
 		}
 		if err := r.adapter.Start(ctx, r.env); err != nil {
-			r.recordFailure("channel_start_failed")
-			return errors.New("channel_start_failed")
+			issue := channelStartFailureIssue(err)
+			r.recordFailure(issue)
+			return errors.New(issue)
 		}
 		confirmCtx, cancel := context.WithTimeout(ctx, r.deps.namespaceConfirmTimeout)
 		defer cancel()

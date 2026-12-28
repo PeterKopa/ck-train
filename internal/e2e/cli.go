@@ -22,6 +22,15 @@ type channelVerifyResponse struct {
 	Body       []byte
 }
 
+type firstHintExpectation struct {
+	Title string
+	Body  string
+}
+
+func (e firstHintExpectation) Present() bool {
+	return strings.TrimSpace(e.Title) != "" || strings.TrimSpace(e.Body) != ""
+}
+
 type channelEnv struct {
 	Channel              string
 	BaseURL              string
@@ -42,6 +51,7 @@ type channelEnv struct {
 	ChallengeSummary     string
 	Instructions         []string
 	HintTitles           []string
+	FirstHint            firstHintExpectation
 	CaptureLimits        CaptureLimits
 	MediaBudget          *suiteMediaBudget
 }
