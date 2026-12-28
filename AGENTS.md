@@ -51,6 +51,7 @@ The Go HTTP server (`internal/app`) loads challenges from `challenges/` on start
 
 - Use the user's preferred language in chat responses.
 - Use English for code, code comments, documentation updates, commit messages, pull request content, issue content, and other GitHub-facing text unless the user explicitly asks otherwise.
+- Write commit subjects and pull request titles in the Conventional Commits format `type(scope): description`, for example `fix(challenges): accept challenge directories behind symlinks in path checks`. Pull request titles use the same format because a merged pull request lands on `main` as one commit titled after the pull request title. Details: [development guide](docs/development.md#commit-messages-and-pull-request-titles).
 - Use positive, actionable language across written output (GitHub issues, pull request and commit text, documentation, plans, delegation prompts, agent instructions, reviews, and reports): state desired behavior, invariants, and next steps or escalation paths first; keep hard safety boundaries explicit; frame constraints positively where practical without weakening them; and avoid stacked prohibitions.
 
 ## Documentation State Rules
