@@ -350,6 +350,44 @@ Passes if `status.availableReplicas` is greater than or equal to `minAvailable`.
 
 ---
 
+### `pod_ready`
+
+Passes if a core `v1` Pod has a `Ready` condition whose status is `True`.
+This is a point-in-time, declarative check for one Pod selected by name in an
+explicit namespace. Matching is literal: `status.conditions` must contain an
+entry with type `Ready` and the string `True` as its status. Unrelated
+conditions are ignored, and neither a `Running` phase nor a `ContainersReady`
+condition satisfies the check. Challenge authors must supply
+`resource.namespace`; the namespace requirement is enforced at verification
+time rather than at load time.
+
+A resource other than `v1/Pod` fails verification with a configuration error
+before the object is fetched, and an omitted namespace fails with
+`resource Pod/<name> requires a namespace`. Other Kubernetes API errors
+propagate as verification errors. Failure details cover the missing and
+not-ready cases: a missing Pod fails with `Pod/<name> fehlt`; missing, empty or
+non-list conditions fail with
+`Pod/<name>: keine Statusbedingungen vorhanden`; a missing `Ready` condition
+fails with `Pod/<name>: Bedingung Ready nicht gefunden`; an invalid `Ready`
+status fails with `Pod/<name>: Ready-Status fehlt oder ist ungültig`; and a
+`Ready` status other than `True` fails with
+`Pod/<name>: Ready erwartet True, gefunden <status>`.
+
+The check has no type-specific fields beyond the common `resource`.
+
+```yaml
+- id: pod-ready
+  type: pod_ready
+  messageI18n: {de: Pod web ist bereit., en: Pod web is ready.}
+  resource:
+    apiVersion: v1
+    kind: Pod
+    namespace: exam-basic
+    name: web
+```
+
+---
+
 ### `service_port`
 
 Passes if the Service definition exposes a specific port, optionally also

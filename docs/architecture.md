@@ -239,6 +239,7 @@ to a type-specific evaluator:
 | `field_equals` | A dot-separated JSONPath field matches an expected value |
 | `container_image` | A named container inside a pod template uses a specific image |
 | `deployment_available` | `status.availableReplicas` ≥ `minAvailable` |
+| `pod_ready` | A Pod has a `Ready` condition with status `True` |
 | `service_port` | A Service exposes a specific port (and optional target port) |
 | `configmap_key_exists` | A ConfigMap contains a named key in `data` or `binaryData` |
 | `secret_key_exists` | A Secret contains a named key in `data` |
