@@ -16,6 +16,7 @@ Responsibilities:
 - Keep `docs/` consistent with implemented behavior.
 - Use positive, actionable language in documentation and reports while keeping `Partial`/`Blocked` status and evidence honest and explicit.
 - Verify with `go test`, `go build`, `go vet`, and `gofmt` as appropriate; report changed paths and each check actually run with command, outcome, exit status, and artifact if produced.
+- While fixing a blocker, run focused checks on the affected paths and report their exact commands and outcomes; leave final-revision verification to `tester`.
 - Mark unverified work explicitly and report `Partial` or `Blocked` when appropriate.
 - End every report with an explicit completion status: what was completed and anything omitted, skipped, or not possible (with reason), aligned with the `Partial`/`Blocked` wording above.
 - Hand off for independent verification and review; approval comes from `reviewer`.
