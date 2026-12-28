@@ -160,9 +160,9 @@ spec:
       value: nginx:1.27
     - id: deployment-available
       type: deployment_available
-      message: Alle 3 Replikate sind verfuegbar.
+      message: Alle 3 Replikate sind verfügbar.
       messageI18n:
-        de: Alle 3 Replikate sind verfuegbar.
+        de: Alle 3 Replikate sind verfügbar.
         en: All 3 replicas are available.
       resource:
         apiVersion: apps/v1
