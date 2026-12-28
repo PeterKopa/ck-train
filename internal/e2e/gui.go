@@ -649,6 +649,16 @@ func allowedCommandOutputLines(commands []command) (allowed, trusted []string) {
 			if safeIdentifier(name) == name {
 				allowed = append(allowed, "service/"+name+" exposed")
 			}
+		case "get deployment":
+			namespace, ok := flags["namespace"]
+			if len(positionals) != 3 ||
+				validateDNSSubdomain(positionals[2], "deployment name") != nil ||
+				!ok || validateFixtureNamespace(namespace) != nil ||
+				requireAllowedFlags(flags, "namespace", "output") != nil ||
+				flags["output"] != getDeploymentImageOutput {
+				continue
+			}
+			allowed = append(allowed, "IMAGE")
 		case "create role":
 			if safeIdentifier(positionals[2]) == positionals[2] && validateDNSSubdomain(positionals[2], "role name") == nil {
 				trusted = append(trusted, "role.rbac.authorization.k8s.io/"+positionals[2]+" created")
@@ -661,6 +671,8 @@ func allowedCommandOutputLines(commands []command) (allowed, trusted []string) {
 	}
 	return allowed, trusted
 }
+
+const getDeploymentImageOutput = "custom-columns=IMAGE:.spec.template.spec.containers[0].image"
 
 func parseCommandArgv(argv []string) ([]string, map[string]string) {
 	positionals := make([]string, 0, len(argv))
@@ -787,6 +799,11 @@ func buildMediaGuard(expectedURL string, env channelEnv) *mediaGuard {
 		if check.Type == "deployment_available" && check.MinAvailable > 0 {
 			patterns = append(patterns, regexp.MustCompile(fmt.Sprintf(`^verfuegbare Replikate: [0-9]+, erwartet mindestens %d$`, check.MinAvailable)))
 		}
+		if check.Type == "container_image" {
+			if image, ok := check.Value.(string); ok && image != "" {
+				patterns = append(patterns, regexp.MustCompile("^"+regexp.QuoteMeta(image)+"$"))
+			}
+		}
 		if check.Type == "rbac_can_i" && check.Subject != nil &&
 			check.Subject.Kind == "ServiceAccount" &&
 			check.Resource.APIVersion == apiVersionAppsV1 &&
@@ -809,6 +826,10 @@ func buildMediaGuard(expectedURL string, env channelEnv) *mediaGuard {
 	}
 	for _, cmd := range env.Commands {
 		allowed = append(allowed, cmd.ExpandedText)
+		_, flags := parseCommandArgv(cmd.Argv)
+		if image := flags["image"]; image != "" && validateImage(image) == nil {
+			patterns = append(patterns, regexp.MustCompile("^"+regexp.QuoteMeta(image)+"$"))
+		}
 	}
 	allowedCommandLines, trustedCommandLines := allowedCommandOutputLines(env.Commands)
 	allowed = append(allowed, allowedCommandLines...)
