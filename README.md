@@ -159,6 +159,7 @@ Check types available in the current MVP:
 - `deployment_available`
 - `pod_ready`
 - `service_port`
+- `service_selector_matches`
 - `configmap_key_exists`
 - `secret_key_exists`
 - `rbac_can_i`

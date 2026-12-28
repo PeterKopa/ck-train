@@ -163,7 +163,7 @@ spec:
         namespace: exam-basic
         name: web
     - id: service-selector
-      type: field_equals
+      type: service_selector_matches
       messageI18n:
         de: Service selektiert app=web.
         en: The Service selects Pods with the app=web label.
@@ -172,8 +172,8 @@ spec:
         kind: Service
         namespace: exam-basic
         name: web
-      field: spec.selector.app
-      value: web
+      labels:
+        app: web
     - id: service-port
       type: service_port
       messageI18n:

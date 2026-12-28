@@ -1024,10 +1024,11 @@ Challenges that reuse existing checks and supported fixtures require no Go chang
 
 To add a new check type:
 
-1. Add any new fields to `Check` in [internal/challenges/types.go](../internal/challenges/types.go).
-2. Add a new `case` in the `evaluate` switch in [internal/kube/verifier.go](../internal/kube/verifier.go).
-3. Use the `check` in a `challenge.yaml` to exercise it.
-4. Add a unit test if the logic is non-trivial.
+1. Add any new fields to `Check` in [internal/challenges/types.go](../internal/challenges/types.go), or reuse an existing field such as `labels`.
+2. Register and validate the type in `validateCheck` in [internal/challenges/loader.go](../internal/challenges/loader.go) so challenge packages using it load and malformed checks are rejected.
+3. Add a new `case` in the `evaluate` switch in [internal/kube/verifier.go](../internal/kube/verifier.go) and validate the check configuration before any cluster call.
+4. Use the `check` in a `challenge.yaml` to exercise it.
+5. Add `Verify` tests in [internal/kube/verifier_verify_test.go](../internal/kube/verifier_verify_test.go) using the shared `client-go/dynamic/fake` helpers, static RESTMapper and reusable fixtures; cover success, mismatches, missing resources and API errors.
 
 ---
 

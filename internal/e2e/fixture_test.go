@@ -135,6 +135,15 @@ func TestPlanFixtureRemapsShippedBasicWorkload(t *testing.T) {
 	if got := checkByID["service-port"]; got.Resource.Namespace != newNamespace {
 		t.Fatalf("service check namespace=%q", got.Resource.Namespace)
 	}
+	if got := checkByID["service-selector"]; got.Type != "service_selector_matches" {
+		t.Fatalf("service selector check type=%q", got.Type)
+	}
+	if got := checkByID["service-selector"]; got.Resource.Namespace != newNamespace {
+		t.Fatalf("service selector check namespace=%q", got.Resource.Namespace)
+	}
+	if got := checkByID["service-selector"]; !reflect.DeepEqual(got.Labels, map[string]string{"app": "web"}) {
+		t.Fatalf("service selector check labels=%v", got.Labels)
+	}
 	if strings.Contains(prepared.Challenge.Spec.Summary, "exam-basic") {
 		t.Fatalf("summary retained old namespace: %q", prepared.Challenge.Spec.Summary)
 	}
@@ -2398,6 +2407,7 @@ func TestShippedChallengesPreserveStructure(t *testing.T) {
 		id, typ, apiVersion, kind, namespace, name, field, value, container string
 		verb, subjectKind, subjectName, subjectNamespace                    string
 		port, targetPort, minAvailable                                      int32
+		labels                                                              map[string]string
 	}
 	want := map[string]struct {
 		id, difficulty, cluster, solutionFile string
@@ -2418,7 +2428,7 @@ func TestShippedChallengesPreserveStructure(t *testing.T) {
 				{id: "container-image", typ: "container_image", apiVersion: "apps/v1", kind: "Deployment", namespace: "exam-basic", name: "web", container: "web", value: "nginx:1.27"},
 				{id: "deployment-available", typ: "deployment_available", apiVersion: "apps/v1", kind: "Deployment", namespace: "exam-basic", name: "web", minAvailable: 3},
 				{id: "service-exists", typ: "resource_exists", apiVersion: "v1", kind: "Service", namespace: "exam-basic", name: "web"},
-				{id: "service-selector", typ: "field_equals", apiVersion: "v1", kind: "Service", namespace: "exam-basic", name: "web", field: "spec.selector.app", value: "web"},
+				{id: "service-selector", typ: "service_selector_matches", apiVersion: "v1", kind: "Service", namespace: "exam-basic", name: "web", labels: map[string]string{"app": "web"}},
 				{id: "service-port", typ: "service_port", apiVersion: "v1", kind: "Service", namespace: "exam-basic", name: "web", port: 80, targetPort: 80},
 			},
 		},
@@ -2498,7 +2508,8 @@ func TestShippedChallengesPreserveStructure(t *testing.T) {
 					check.Field != w.field || gotValue != w.value || check.Container != w.container ||
 					check.Port != w.port || check.TargetPort != w.targetPort || check.MinAvailable != w.minAvailable ||
 					check.Verb != w.verb || gotSubject.Kind != w.subjectKind ||
-					gotSubject.Name != w.subjectName || gotSubject.Namespace != w.subjectNamespace {
+					gotSubject.Name != w.subjectName || gotSubject.Namespace != w.subjectNamespace ||
+					!reflect.DeepEqual(check.Labels, w.labels) {
 					t.Errorf("spec.checks[%d] = %+v, want %+v", i, check, w)
 				}
 			}

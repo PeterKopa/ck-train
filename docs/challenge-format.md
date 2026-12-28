@@ -417,6 +417,47 @@ checking the target port.
 
 ---
 
+### `service_selector_matches`
+
+Passes if a core `v1` Service's `spec.selector` contains every expected label
+key/value pair. The resource must be `v1/Service` with a `namespace` and `name`.
+An omitted or empty `labels` map or a non-`v1/Service` resource fails loading;
+the namespace requirement is enforced at verification time, and the verifier
+re-checks the `labels`, `v1/Service` and `name` constraints before fetching the
+object.
+
+Matching is a subset match: every expected `labels` pair must be present in
+`spec.selector` with an exact string value, and extra selector keys are allowed.
+Selector keys are looked up literally, so qualified keys containing dots or `/`
+match as plain keys rather than dot-separated paths. Expected keys are sorted
+lexicographically and verification stops at the first failing key. Failure
+details deterministically name that key as
+`spec.selector["<key>"]: erwartet "<want>", ...` and distinguish a different
+string value (`gefunden "<got>"`), an absent key (`Schlüssel fehlt`), a missing,
+`null` or empty selector (`spec.selector fehlt`), a selector that is not a map
+(`spec.selector ist ungültig`) and a non-string selector value
+(`gefunden <v> (kein String)`). A missing Service fails with
+`Service/<name> fehlt`; other Kubernetes API errors propagate as verification
+errors. The `field` and `value` fields are not used by this check.
+
+```yaml
+- id: service-selector
+  type: service_selector_matches
+  messageI18n: {de: Service selektiert app=web., en: The Service selects Pods with the app=web label.}
+  resource:
+    apiVersion: v1
+    kind: Service
+    namespace: exam-basic
+    name: web
+  labels: {app: web}
+```
+
+| Extra field | Type | Description |
+|-------------|------|-------------|
+| `labels` | map[string]string | Required and non-empty; every expected key/value pair must be present in the Service's `spec.selector` |
+
+---
+
 ### `configmap_key_exists`
 
 Passes if a ConfigMap has a key with the given name. The resource must be the

@@ -244,6 +244,7 @@ challenge is dispatched to a type-specific evaluator:
 | `deployment_available` | `status.availableReplicas` ≥ `minAvailable` |
 | `pod_ready` | A Pod has a `Ready` condition with status `True` |
 | `service_port` | A Service exposes a specific port (and optional target port) |
+| `service_selector_matches` | A Service's `spec.selector` contains all expected label key/value pairs |
 | `configmap_key_exists` | A ConfigMap contains a named key in `data` or `binaryData` |
 | `secret_key_exists` | A Secret contains a named key in `data` |
 | `rbac_can_i` | A SubjectAccessReview allows the subject to perform the verb on the resource |
