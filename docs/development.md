@@ -700,6 +700,29 @@ uploaded artifacts; use the sanitized errors and bounded captures for diagnosis.
 
 ---
 
+## Commit Messages and Pull Request Titles
+
+Commit subjects and pull request titles follow the Conventional Commits format
+`type(scope): description`, for example
+`fix(challenges): accept challenge directories behind symlinks in path checks`.
+
+- Choose a type that matches the change, such as `feat`, `fix`, `docs`, `test`,
+  `refactor`, `chore` or `ci`, and a scope that names the affected area, for
+  example `challenges`, `kube`, `e2e`, `workflow`, `deps` or `devcontainer`.
+- Write the description in English as a short imperative clause with a
+  lower-case first letter and no trailing period.
+- Mark a breaking change with `!` after the type or scope, or with a
+  `BREAKING CHANGE: <description>` footer separated from the body by a
+  blank line.
+- Use the same format for pull request titles. A merged pull request lands on
+  `main` as one commit whose subject is the pull request title followed by the
+  pull request number in parentheses, so a conventional pull request title keeps
+  the history on `main` conventional as well.
+- Reference the related issue in the pull request description, for example
+  `Closes #12`.
+
+---
+
 ## Dependency Updates (Renovate)
 
 Renovate is pinned in `mise.toml` as `npm:renovate` with a mise-managed Node
