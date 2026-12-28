@@ -227,6 +227,8 @@ func canonicalLongFlag(name string) (string, bool) {
 		return "role", true
 	case "serviceaccount":
 		return "serviceaccount", true
+	case "output":
+		return "output", true
 	default:
 		return "", false
 	}
@@ -322,6 +324,24 @@ func validateCommandFamily(positionals []string, flags map[string]string, namesp
 			if _, err := parseServiceTargetPort(targetPort); err != nil {
 				return err
 			}
+		}
+		return nil
+	case "get deployment":
+		if len(positionals) != 3 {
+			return errors.New("get deployment requires exactly one name")
+		}
+		if err := validateDNSSubdomain(positionals[2], "deployment name"); err != nil {
+			return err
+		}
+		if err := requireAllowedFlags(flags, "namespace", "output"); err != nil {
+			return err
+		}
+		output, ok := flags["output"]
+		if !ok {
+			return errors.New("get deployment requires --output")
+		}
+		if output != "custom-columns=IMAGE:.spec.template.spec.containers[0].image" {
+			return errors.New("get deployment --output must be custom-columns=IMAGE:.spec.template.spec.containers[0].image")
 		}
 		return nil
 	case "create role":

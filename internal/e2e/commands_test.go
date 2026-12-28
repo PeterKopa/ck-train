@@ -277,6 +277,57 @@ func TestValidateJSONPatchAcceptsSupportedShapes(t *testing.T) {
 	}
 }
 
+func TestValidateCommandTableAcceptsGetDeploymentImageInspection(t *testing.T) {
+	const output = "custom-columns=IMAGE:.spec.template.spec.containers[0].image"
+	valid := []string{
+		"kubectl get deployment web -n {{namespace}} --output='" + output + "'",
+		"kubectl get deployment web --namespace={{namespace}} --output='" + output + "'",
+		"kubectl get deployment web --namespace {{namespace}} --output '" + output + "'",
+		"kubectl --namespace {{namespace}} get deployment web --output='" + output + "'",
+	}
+	for _, raw := range valid {
+		t.Run(raw, func(t *testing.T) {
+			commands, err := validateCommandTable([]string{"command", raw}, testCommandNamespace)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(commands) != 1 {
+				t.Fatalf("commands=%d", len(commands))
+			}
+			if !strings.Contains(commands[0].ExpandedText, testCommandNamespace) || strings.Contains(commands[0].ExpandedText, namespacePlaceholder) {
+				t.Fatalf("unexpected command text: %q", commands[0].ExpandedText)
+			}
+			for _, arg := range commands[0].Argv {
+				if strings.Contains(arg, namespacePlaceholder) {
+					t.Fatalf("argv retained placeholder: %#v", commands[0].Argv)
+				}
+			}
+		})
+	}
+}
+
+func TestValidateCommandTableRejectsInvalidGetDeploymentCommands(t *testing.T) {
+	const output = "custom-columns=IMAGE:.spec.template.spec.containers[0].image"
+	commands := []string{
+		"kubectl get deployment web -n {{namespace}}",
+		"kubectl get deployment -n {{namespace}} --output='" + output + "'",
+		"kubectl get deployment web extra -n {{namespace}} --output='" + output + "'",
+		"kubectl get deployment web -n {{namespace}} --output=wrong",
+		"kubectl get deployment web -n {{namespace}} --output='" + output + "' --dry-run=client",
+		"kubectl get deployment web -n other --output='" + output + "'",
+		"kubectl get deployment web --output='" + output + "'",
+		"kubectl get deployment web -n {{namespace}} --output='" + output + "' -o yaml",
+		"kubectl get deployment web -n {{namespace}} --output='" + output + "' --output='" + output + "'",
+	}
+	for index, raw := range commands {
+		t.Run(raw, func(t *testing.T) {
+			if _, err := validateCommandTable([]string{"command", raw}, testCommandNamespace); err == nil {
+				t.Fatalf("command %d unexpectedly accepted: %q", index, raw)
+			}
+		})
+	}
+}
+
 func TestValidateCommandTableAcceptsRBACRecipes(t *testing.T) {
 	rows := []string{
 		"command",

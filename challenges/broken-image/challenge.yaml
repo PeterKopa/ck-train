@@ -1,0 +1,130 @@
+apiVersion: cktrain.dev/v1alpha1
+kind: Challenge
+metadata:
+  id: broken-image
+  titleI18n:
+    de: Deployment mit fehlerhaftem Image reparieren
+    en: Repair a Deployment with a broken image
+  difficulty: beginner
+  tags:
+    - cka
+    - ckad
+    - deployment
+    - troubleshooting
+spec:
+  cluster: kind
+  summaryI18n:
+    de: Das Deployment web im Namespace exam-image startet keine Pods, weil das Image nicht gezogen werden kann. Finde die Ursache und bringe die Workload wieder zum Laufen.
+    en: The web Deployment in the exam-image namespace fails to start Pods because its image cannot be pulled. Find the cause and restore the workload.
+  instructionsI18n:
+    de:
+      - Untersuche das Deployment web im Namespace exam-image und seine Pods.
+      - Repariere das vorhandene Deployment, sodass es das Image nginx:1.27 verwendet.
+      - Stelle sicher, dass der Container web verfügbar ist.
+    en:
+      - Inspect the web Deployment and its Pods in the exam-image namespace.
+      - Repair the existing Deployment so it uses the nginx:1.27 image.
+      - Ensure the web container is available.
+  setup:
+    apply:
+      - setup/namespace.yaml
+      - setup/deployment.yaml
+  reset:
+    delete:
+      - solution/solution.yaml
+      - setup/deployment.yaml
+      - setup/namespace.yaml
+  hints:
+    - titleI18n:
+        de: Pod-Status prüfen
+        en: Check the Pod status
+      textI18n:
+        de: |
+          Sieh dir die Pods des Deployments und ihre Ereignisse an.
+
+          ```sh
+          kubectl get pods -n exam-image
+          kubectl describe pod -l app=web -n exam-image
+          ```
+
+          Achte auf Status wie `ErrImagePull` oder `ImagePullBackOff`. Sie zeigen, dass Kubernetes das konfigurierte Image nicht ziehen kann.
+        en: |
+          Inspect the Deployment's Pods and their events.
+
+          ```sh
+          kubectl get pods -n exam-image
+          kubectl describe pod -l app=web -n exam-image
+          ```
+
+          Look for a status such as `ErrImagePull` or `ImagePullBackOff`. They indicate Kubernetes cannot pull the configured image.
+    - titleI18n:
+        de: Image-Referenz reparieren
+        en: Repair the image reference
+      textI18n:
+        de: |
+          Prüfe das Image im Deployment und ersetze es durch `nginx:1.27`.
+
+          ```sh
+          kubectl get deployment web -n exam-image -o jsonpath='{.spec.template.spec.containers[0].image}'
+          kubectl patch deployment web -n exam-image --type=json \
+            -p='[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"nginx:1.27"}]'
+          ```
+
+          Beobachte anschließend den Rollout.
+
+          ```sh
+          kubectl rollout status deployment/web -n exam-image
+          ```
+        en: |
+          Inspect the Deployment's image and replace it with `nginx:1.27`.
+
+          ```sh
+          kubectl get deployment web -n exam-image -o jsonpath='{.spec.template.spec.containers[0].image}'
+          kubectl patch deployment web -n exam-image --type=json \
+            -p='[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"nginx:1.27"}]'
+          ```
+
+          Then watch the rollout.
+
+          ```sh
+          kubectl rollout status deployment/web -n exam-image
+          ```
+  solution:
+    file: solution/solution.yaml
+    explanationI18n:
+      de: Das Deployment verwendete ein nicht existierendes Image. Mit der korrigierten Referenz nginx:1.27 zieht Kubernetes das Image und startet den Container web, sodass ein Replikat verfügbar wird.
+      en: The Deployment referenced a nonexistent image. With the corrected nginx:1.27 reference, Kubernetes pulls the image and starts the web container so one replica becomes available.
+  checks:
+    - id: deployment-exists
+      type: resource_exists
+      messageI18n:
+        de: Das Deployment web existiert im Namespace exam-image.
+        en: The web Deployment exists in the exam-image namespace.
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: exam-image
+        name: web
+    - id: container-image
+      type: container_image
+      messageI18n:
+        de: Der Container web verwendet nginx:1.27.
+        en: The web container uses nginx:1.27.
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: exam-image
+        name: web
+      container: web
+      value: nginx:1.27
+    - id: deployment-available
+      type: deployment_available
+      messageI18n:
+        de: Mindestens ein Replikat ist verfügbar.
+        en: At least one replica is available.
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: exam-image
+        name: web
+      minAvailable: 1

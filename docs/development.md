@@ -545,7 +545,12 @@ Each row carries exactly one `{{namespace}}` placeholder as the namespace flag
 value; the single exception is a `create rolebinding` row, which carries it a
 second time as the namespace part of `--serviceaccount={{namespace}}:<name>`.
 Supported `kubectl` command families are `create deployment`, `patch
-deployment`, `expose deployment`, `create role`, and `create rolebinding`.
+deployment`, `expose deployment`, `get deployment`, `create role`, and
+`create rolebinding`. `get deployment` accepts one deployment name plus
+`--output='custom-columns=IMAGE:.spec.template.spec.containers[0].image'` as a
+diagnostic command; its media-guard allowlist admits only the `IMAGE` header
+while that command is configured. Image-reference output lines require a
+separate exact allowance from fixture checks or validated image flags.
 The fixture supports `v1` Namespace and ServiceAccount, `apps/v1` Deployment,
 `v1` Service, and `rbac.authorization.k8s.io/v1` Role and RoleBinding, with
 exactly one suite-owned Namespace per fixture. It remaps namespace references
@@ -942,6 +947,7 @@ ck-train/
 ├── challenges/           # Challenge content packages
 │   ├── basic-workload/
 │   ├── broken-deployment/
+│   ├── broken-image/
 │   └── rbac-service-account/
 ├── docs/                 # This documentation
 ├── scripts/              # Helper scripts

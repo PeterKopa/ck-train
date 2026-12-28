@@ -929,6 +929,199 @@ func TestGUIMediaGuardAllowsFixtureAndVerifierText(t *testing.T) {
 	}
 }
 
+func TestGUIMediaGuardAllowsGetDeploymentImageOutput(t *testing.T) {
+	const (
+		expectedURL = "http://127.0.0.1:8080/challenges/broken-image"
+		namespace   = "ck-train-e2e-broken-image"
+		imageLine   = "nginx:1.27-cktrain-missing"
+	)
+	validCommands, err := validateCommandTable([]string{
+		"command",
+		"kubectl get deployment web -n {{namespace}} --output='" + getDeploymentImageOutput + "'",
+	}, namespace)
+	if err != nil {
+		t.Fatalf("valid get deployment command rejected: %v", err)
+	}
+	validCommand := validCommands[0]
+	env := channelEnv{Commands: []command{validCommand}}
+
+	t.Run("allowed command output lines admit only the IMAGE header", func(t *testing.T) {
+		allowed, trusted := allowedCommandOutputLines([]command{validCommand})
+		if !reflect.DeepEqual(allowed, []string{"IMAGE"}) {
+			t.Fatalf("allowed=%#v", allowed)
+		}
+		if len(trusted) != 0 {
+			t.Fatalf("trusted=%#v", trusted)
+		}
+	})
+
+	t.Run("visible text admits only the IMAGE header", func(t *testing.T) {
+		guard := buildMediaGuard(expectedURL, env)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObserveVisibleLine("IMAGE")
+		if !guard.Eligible() {
+			t.Fatalf("expected IMAGE header eligible: %s", guard.Reason())
+		}
+		for _, line := range []string{
+			imageLine,
+			"nginx:1.27",
+			"registry.k8s.io/pause:3.9",
+			"myimage:v1",
+			"alice:example123",
+			"alice:Example123",
+			"localhost:8080",
+		} {
+			rejected := buildMediaGuard(expectedURL, env)
+			rejected.ObserveNavigation(expectedURL, 200)
+			rejected.ObserveVisibleLine("ck-train>")
+			rejected.ObserveVisibleLine(line)
+			if rejected.Eligible() || rejected.Reason() != "unknown_visible_text" {
+				t.Fatalf("line %q admitted without fixture allowance: eligible=%v reason=%q", line, rejected.Eligible(), rejected.Reason())
+			}
+		}
+	})
+
+	t.Run("pty observer admits only CRLF IMAGE header", func(t *testing.T) {
+		guard := buildMediaGuard(expectedURL, env)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObservePTYBinary([]byte("IMAGE\r\n"))
+		guard.FinishPTY()
+		if !guard.Eligible() {
+			t.Fatalf("expected PTY IMAGE header eligible: %s", guard.Reason())
+		}
+		rejected := buildMediaGuard(expectedURL, env)
+		rejected.ObserveNavigation(expectedURL, 200)
+		rejected.ObserveVisibleLine("ck-train>")
+		rejected.ObservePTYBinary([]byte("IMAGE\r\n" + imageLine + "\r\n"))
+		rejected.FinishPTY()
+		if rejected.Eligible() || rejected.Reason() != "unknown_visible_text" {
+			t.Fatalf("PTY image line admitted: eligible=%v reason=%q", rejected.Eligible(), rejected.Reason())
+		}
+	})
+
+	t.Run("container image check value is admitted exactly", func(t *testing.T) {
+		fixtureEnv := channelEnv{ExpectedChecks: []challenges.Check{
+			{ID: "image", Type: "container_image", Value: "nginx:123"},
+		}}
+		guard := buildMediaGuard(expectedURL, fixtureEnv)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObserveVisibleLine("nginx:123")
+		if !guard.Eligible() {
+			t.Fatalf("expected fixture image eligible: %s", guard.Reason())
+		}
+		rejected := buildMediaGuard(expectedURL, fixtureEnv)
+		rejected.ObserveNavigation(expectedURL, 200)
+		rejected.ObserveVisibleLine("ck-train>")
+		rejected.ObserveVisibleLine("nginx:456")
+		if rejected.Eligible() || rejected.Reason() != "unknown_visible_text" {
+			t.Fatalf("other image admitted: eligible=%v reason=%q", rejected.Eligible(), rejected.Reason())
+		}
+	})
+
+	t.Run("image text remains subject to sensitive content check", func(t *testing.T) {
+		guard := buildMediaGuard(expectedURL, env)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObserveVisibleLine("secret:1.0")
+		if guard.Eligible() || guard.Reason() != "sensitive_content" {
+			t.Fatalf("sensitive image line admitted: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+	})
+
+	t.Run("non-image text stays rejected", func(t *testing.T) {
+		for _, line := range []string{
+			"nginx",
+			"broken image reference",
+			"Image nginx:1.27",
+			"alice:example123",
+			"alice:Example123",
+			"localhost:8080",
+		} {
+			guard := buildMediaGuard(expectedURL, env)
+			guard.ObserveNavigation(expectedURL, 200)
+			guard.ObserveVisibleLine("ck-train>")
+			guard.ObserveVisibleLine(line)
+			if guard.Eligible() || guard.Reason() != "unknown_visible_text" {
+				t.Fatalf("line %q admitted: eligible=%v reason=%q", line, guard.Eligible(), guard.Reason())
+			}
+		}
+	})
+
+	t.Run("image lines stay rejected without a valid get deployment command", func(t *testing.T) {
+		for _, line := range []string{imageLine, "alice:example123", "localhost:8080"} {
+			guard := buildMediaGuard(expectedURL, channelEnv{})
+			guard.ObserveNavigation(expectedURL, 200)
+			guard.ObserveVisibleLine("ck-train>")
+			guard.ObserveVisibleLine(line)
+			if guard.Eligible() || guard.Reason() != "unknown_visible_text" {
+				t.Fatalf("line %q admitted without command: eligible=%v reason=%q", line, guard.Eligible(), guard.Reason())
+			}
+		}
+	})
+
+	rejectedCommands := []struct {
+		name string
+		cmd  command
+	}{
+		{
+			name: "missing output flag",
+			cmd:  command{Argv: []string{"get", "deployment", "web", "-n", namespace}},
+		},
+		{
+			name: "wrong output flag",
+			cmd:  command{Argv: []string{"get", "deployment", "web", "-n", namespace, "--output=custom-columns=NAME:.metadata.name"}},
+		},
+		{
+			name: "extra flag",
+			cmd:  command{Argv: []string{"get", "deployment", "web", "-n", namespace, "--output=" + getDeploymentImageOutput, "--dry-run=client"}},
+		},
+		{
+			name: "missing deployment name",
+			cmd:  command{Argv: []string{"get", "deployment", "-n", namespace, "--output=" + getDeploymentImageOutput}},
+		},
+		{
+			name: "extra positional",
+			cmd:  command{Argv: []string{"get", "deployment", "web", "extra", "-n", namespace, "--output=" + getDeploymentImageOutput}},
+		},
+		{
+			name: "unsafe deployment name",
+			cmd:  command{Argv: []string{"get", "deployment", "bad;name", "-n", namespace, "--output=" + getDeploymentImageOutput}},
+		},
+		{
+			name: "non-DNS deployment name",
+			cmd:  command{Argv: []string{"get", "deployment", "Bad_Name", "-n", namespace, "--output=" + getDeploymentImageOutput}},
+		},
+		{
+			name: "missing namespace flag",
+			cmd:  command{Argv: []string{"get", "deployment", "web", "--output=" + getDeploymentImageOutput}},
+		},
+		{
+			name: "invalid namespace flag",
+			cmd:  command{Argv: []string{"get", "deployment", "web", "-n", "Bad_Namespace", "--output=" + getDeploymentImageOutput}},
+		},
+	}
+	for _, tc := range rejectedCommands {
+		t.Run(tc.name, func(t *testing.T) {
+			allowed, trusted := allowedCommandOutputLines([]command{tc.cmd})
+			if len(allowed) != 0 || len(trusted) != 0 {
+				t.Fatalf("allowed=%#v trusted=%#v", allowed, trusted)
+			}
+			for _, line := range []string{"IMAGE", imageLine} {
+				guard := buildMediaGuard(expectedURL, channelEnv{Commands: []command{tc.cmd}})
+				guard.ObserveNavigation(expectedURL, 200)
+				guard.ObserveVisibleLine("ck-train>")
+				guard.ObserveVisibleLine(line)
+				if guard.Eligible() || guard.Reason() != "unknown_visible_text" {
+					t.Fatalf("line %q admitted: eligible=%v reason=%q", line, guard.Eligible(), guard.Reason())
+				}
+			}
+		})
+	}
+}
+
 func TestGUIMediaGuardAllowsRBACCommandOutputLines(t *testing.T) {
 	const (
 		expectedURL = "http://127.0.0.1:8080/challenges/rbac"
