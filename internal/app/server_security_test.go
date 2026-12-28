@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/PeterKopa/ck-train/internal/challenges"
 	"github.com/PeterKopa/ck-train/internal/kube"
 )
 
@@ -135,11 +136,22 @@ func TestHTTPRequestIDsHeadersAndCachePolicy(t *testing.T) {
 func TestHintAndSolutionSuccessSetNoStore(t *testing.T) {
 	server, _ := newSecurityTestServer(t, nil)
 	handler := server.Routes()
+	hintPath := "/api/challenges/basic-workload/hints/1"
+	solutionPath := "/api/challenges/basic-workload/solution"
 
-	for _, path := range []string{"/api/challenges/basic-workload/hints/1", "/api/challenges/basic-workload/solution"} {
+	germanRequest := func(path string) *httptest.ResponseRecorder {
 		req := trustedRequest(http.MethodGet, "http://127.0.0.1:8080"+path)
+		req.Header.Set("Accept-Language", "de")
+		req.AddCookie(preferenceCookie("de"))
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	records := map[string]*httptest.ResponseRecorder{}
+	for _, path := range []string{hintPath, solutionPath} {
+		rec := germanRequest(path)
+		records[path] = rec
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s: got %d want 200, body=%s", path, rec.Code, rec.Body.String())
 		}
@@ -149,6 +161,147 @@ func TestHintAndSolutionSuccessSetNoStore(t *testing.T) {
 		if rec.Header().Get(requestIDHeader) == "" {
 			t.Fatalf("GET %s: missing request ID", path)
 		}
+	}
+
+	var hint struct {
+		Title, Content string
+	}
+	if err := json.Unmarshal(records[hintPath].Body.Bytes(), &hint); err != nil {
+		t.Fatalf("decode hint: %v", err)
+	}
+	if hint.Title != "Hint 1" || hint.Content != "test hint\n" {
+		t.Fatalf("German hint through en fallback = %#v", hint)
+	}
+
+	var solution map[string]any
+	if err := json.Unmarshal(records[solutionPath].Body.Bytes(), &solution); err != nil {
+		t.Fatalf("decode solution: %v", err)
+	}
+	if _, exists := solution["explanation"]; exists {
+		t.Fatalf("unexpected explanation in solution: %#v", solution)
+	}
+	if content, _ := solution["content"].(string); !strings.Contains(content, "kind: Namespace") {
+		t.Fatalf("solution content missing manifest: %#v", solution)
+	}
+
+	challenge, ok := server.challenges.Get("basic-workload")
+	if !ok {
+		t.Fatal("basic-workload fixture missing")
+	}
+	if err := os.Remove(filepath.Join(challenge.BaseDir, "hint.md")); err != nil {
+		t.Fatalf("remove hint fixture file: %v", err)
+	}
+	rec := germanRequest(hintPath)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s after hint file removal: got %d want 200, body=%s", hintPath, rec.Code, rec.Body.String())
+	}
+	hint = struct{ Title, Content string }{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &hint); err != nil {
+		t.Fatalf("decode hint after removal: %v", err)
+	}
+	if hint.Title != "Hint 1" || hint.Content != "test hint\n" {
+		t.Fatalf("hint after file removal = %#v", hint)
+	}
+}
+
+func TestHintWhitespaceOnlySnapshot(t *testing.T) {
+	const id = "whitespace-hint"
+	dir := filepath.Join(t.TempDir(), id)
+	writeServerFixtureFile(t, filepath.Join(dir, "solution.yaml"))
+	if err := os.WriteFile(filepath.Join(dir, "hint.md"), []byte("   \n\t \n"), 0o600); err != nil {
+		t.Fatalf("write whitespace hint fixture: %v", err)
+	}
+	challengeYAML := "apiVersion: cktrain.dev/v1alpha1\nkind: Challenge\n" +
+		"metadata:\n  id: " + id + "\n  title: Test\n  difficulty: beginner\n  tags: []\n" +
+		"spec:\n  cluster: kind\n  summary: test\n  instructions: [step]\n" +
+		"  hints:\n    - title: Hint 1\n      file: hint.md\n" +
+		"  solution:\n    file: solution.yaml\n" +
+		"  checks:\n    - id: c1\n      type: resource_exists\n      message: must exist\n" +
+		"      resource:\n        apiVersion: v1\n        kind: Namespace\n        name: test\n"
+	if err := os.WriteFile(filepath.Join(dir, "challenge.yaml"), []byte(challengeYAML), 0o600); err != nil {
+		t.Fatalf("write challenge fixture: %v", err)
+	}
+	registry, err := challenges.LoadDir(filepath.Dir(dir))
+	if err != nil {
+		t.Fatalf("load challenges: %v", err)
+	}
+	server, progressStore := newSecurityTestServer(t, nil)
+	server.challenges = registry
+
+	req := trustedRequest(http.MethodGet, "http://127.0.0.1:8080/api/challenges/"+id+"/hints/1")
+	req.Header.Set("Accept-Language", "de")
+	req.AddCookie(preferenceCookie("de"))
+	rec := httptest.NewRecorder()
+	server.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET whitespace hint: got %d want 200, body=%s", rec.Code, rec.Body.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode hint: %v", err)
+	}
+	if payload["ok"] != true || payload["level"] != float64(1) || payload["title"] != "Hint 1" || payload["content"] != "" {
+		t.Fatalf("whitespace hint payload = %#v", payload)
+	}
+	if len(progressStore.recordHintCalls) != 1 || progressStore.recordHintCalls[0] != 1 {
+		t.Fatalf("hint progress calls = %v, want [1]", progressStore.recordHintCalls)
+	}
+}
+
+type failingHintProgressStore struct {
+	*fakeProgressStore
+}
+
+func (f *failingHintProgressStore) RecordHint(_ string, _ int) error {
+	return errors.New("progress store offline")
+}
+
+func TestHintRouteLevelValidationAndProgressFailure(t *testing.T) {
+	_ = captureSlogLogs(t)
+	server, progressStore := newSecurityTestServer(t, nil)
+	handler := server.Routes()
+	const base = "http://127.0.0.1:8080/api/challenges/basic-workload/hints/"
+
+	for _, level := range []string{"0", "-1", "abc"} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, trustedRequest(http.MethodGet, base+level))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("GET hints/%s: got %d want 400, body=%s", level, rec.Code, rec.Body.String())
+		}
+		if body := decodeAPIError(t, rec); body.Error != "hint level must be >= 1" {
+			t.Fatalf("GET hints/%s error = %q", level, body.Error)
+		}
+	}
+	if len(progressStore.recordHintCalls) != 0 {
+		t.Fatalf("invalid level recorded progress: %v", progressStore.recordHintCalls)
+	}
+
+	req := trustedRequest(http.MethodGet, base+"1")
+	req.Header.Set("Accept-Language", "de")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET hints/1: got %d want 200, body=%s", rec.Code, rec.Body.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode hint: %v", err)
+	}
+	if payload["ok"] != true || payload["level"] != float64(1) || payload["title"] != "Hint 1" || payload["content"] != "test hint\n" {
+		t.Fatalf("hint payload = %#v", payload)
+	}
+	if len(progressStore.recordHintCalls) != 1 || progressStore.recordHintCalls[0] != 1 {
+		t.Fatalf("hint progress calls = %v, want [1]", progressStore.recordHintCalls)
+	}
+
+	server.progress = &failingHintProgressStore{fakeProgressStore: progressStore}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, trustedRequest(http.MethodGet, base+"1"))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("GET hints/1 with progress failure: got %d want 500, body=%s", rec.Code, rec.Body.String())
+	}
+	if body := decodeAPIError(t, rec); body.Error != "progress update failed" {
+		t.Fatalf("progress failure error = %q", body.Error)
 	}
 }
 

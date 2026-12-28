@@ -72,7 +72,7 @@ xterm.js terminal and a thin UI layer.
 
 | File | Responsibility |
 |------|----------------|
-| `locale.go` | [Language selection](api.md#language-selection), preference cookie and per-request display text with per-field fallback |
+| `locale.go` | [Language selection](api.md#language-selection), preference cookie and per-request challenge display text selected from translation maps, using the negotiated locale and then `en` |
 | `server.go` | Route registration, request handlers, logging, request IDs, and security headers |
 | `origin.go` | Same-origin request-source checks for HTTP and WebSocket |
 | `terminal.go` | WebSocket handler that spawns a restricted bash pty with a per-session training kubeconfig |
@@ -246,8 +246,9 @@ to a type-specific evaluator:
 Each result carries the canonical base check message from the challenge:
 English for multilingual packages and the original message for single-language
 packages. The HTTP layer persists that base message in new progress records and
-localizes display text and saved results per request; see
-[language selection](api.md#language-selection).
+localizes display text and saved results for known check IDs from the
+translation maps; results for unknown check IDs retain their stored message.
+See [language selection](api.md#language-selection).
 
 ### `internal/progress` — Progress Persistence
 

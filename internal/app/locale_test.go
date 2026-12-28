@@ -439,11 +439,37 @@ func TestLocaleFallbackNegotiationRoutes(t *testing.T) {
 
 	t.Run("disabled German preference selects English", func(t *testing.T) {
 		s := newLocaleFixtureServer(t, root, Config{DefaultLocale: "de", EnabledLocales: []string{"en"}})
+		s.loadTarget = func(context.Context) (*kube.Target, error) { return newFakeTarget("disabled"), nil }
+		s.verifierFactory = func(*kube.Target) (challengeVerifier, error) { return &fakeVerifier{}, nil }
 		handler := s.Routes()
-		w := languageRequest(handler, "GET", "/challenges?lang=de", "de", preferenceCookie("de"))
-		requireLocaleBody(t, "disabled German", w, localeDemoTexts["en"].title, localeDemoTexts["en"].summary)
-		if w.Header().Get("Content-Language") != "en" || strings.Contains(w.Body.String(), localeDemoTexts["de"].title) {
-			t.Fatalf("disabled German selected: header=%q body=%s", w.Header().Get("Content-Language"), w.Body.String())
+		want := localeDemoTexts["en"]
+		cookie := preferenceCookie("de")
+
+		catalogue := languageRequest(handler, "GET", "/challenges?lang=de", "de", cookie)
+		requireLocaleBody(t, "disabled German", catalogue, want.title, want.summary)
+		if catalogue.Header().Get("Content-Language") != "en" || strings.Contains(catalogue.Body.String(), localeDemoTexts["de"].title) {
+			t.Fatalf("disabled German selected: header=%q body=%s", catalogue.Header().Get("Content-Language"), catalogue.Body.String())
+		}
+
+		detail := languageRequest(handler, "GET", "/challenges/"+localeDemoID, "de", cookie)
+		requireLocaleBody(t, "disabled German detail", detail, want.title, want.summary, want.step1, want.hintTitle)
+		if detail.Header().Get("Content-Language") != "en" || strings.Contains(detail.Body.String(), localeDemoTexts["de"].title) {
+			t.Fatalf("disabled German detail: header=%q body=%s", detail.Header().Get("Content-Language"), detail.Body.String())
+		}
+
+		hint := decodeLocaleJSON(t, languageRequest(handler, "GET", "/api/challenges/"+localeDemoID+"/hints/1", "de", cookie))
+		if hint["title"] != want.hintTitle || hint["content"] != want.hintBody {
+			t.Fatalf("disabled German hint = %#v", hint)
+		}
+
+		solution := decodeLocaleJSON(t, languageRequest(handler, "GET", "/api/challenges/"+localeDemoID+"/solution", "de", cookie))
+		if solution["explanation"] != want.explanation {
+			t.Fatalf("disabled German solution = %#v", solution)
+		}
+
+		verify := decodeLocaleJSON(t, languageRequest(handler, "POST", "/api/challenges/"+localeDemoID+"/verify", "de", cookie))
+		if messages := localeResultMessages(t, verify); !reflect.DeepEqual(messages, []string{want.check1, want.check2}) {
+			t.Fatalf("disabled German verify messages = %#v", messages)
 		}
 	})
 
@@ -489,10 +515,10 @@ func TestLocaleThirdLanguageFallsBackToEnglishPerField(t *testing.T) {
 	if len(localized.Spec.Hints) != 1 || localized.Spec.Hints[0].Title != want.hintTitle {
 		t.Fatalf("hint = %#v", localized.Spec.Hints)
 	}
-	if got := choice.text(challenge.Spec.Hints[0].TextI18n, "original"); got != want.hintBody {
+	if got := choice.text(challenge.Spec.Hints[0].TextI18n); got != want.hintBody {
 		t.Fatalf("hint body = %q", got)
 	}
-	if got := choice.text(challenge.Spec.Solution.ExplanationI18n, "original"); got != want.explanation {
+	if got := choice.text(challenge.Spec.Solution.ExplanationI18n); got != want.explanation {
 		t.Fatalf("explanation = %q", got)
 	}
 	results := choice.results(challenge, []progress.CheckResult{
@@ -754,6 +780,14 @@ func TestLocaleUnknownCheckMessagePreserved(t *testing.T) {
 	if len(third) != 2 || third[0].Message != localeDemoTexts["en"].check1 || third[1].Message != "Historische Meldung" {
 		t.Fatalf("third-locale results = %#v", third)
 	}
+
+	withoutEntry := challenge
+	withoutEntry.Spec.Checks = append([]challenges.Check(nil), challenge.Spec.Checks...)
+	withoutEntry.Spec.Checks[0].MessageI18n = challenges.LocalizedText{"de": "   ", "en": ""}
+	knownWithoutEntry := (localeChoice{active: "de"}).results(withoutEntry, seeded)
+	if len(knownWithoutEntry) != 2 || knownWithoutEntry[0].Message != "" || knownWithoutEntry[1].Message != "Historische Meldung" {
+		t.Fatalf("known check without map entry = %#v", knownWithoutEntry)
+	}
 }
 
 func TestLocaleTextFallbackOrderWithPerFieldTranslation(t *testing.T) {
@@ -765,7 +799,9 @@ func TestLocaleTextFallbackOrderWithPerFieldTranslation(t *testing.T) {
 		t.Fatal("challenge fixture missing")
 	}
 	withFrench := challenge
+	withFrench.Metadata.Title = "Legacy title"
 	withFrench.Metadata.TitleI18n = challenges.LocalizedText{"fr": "Titre français", "en": "English Title", "de": "Deutscher Titel"}
+	withFrench.Spec.Summary = "Legacy summary"
 	withFrench.Spec.InstructionsI18n = map[string][]string{
 		"fr": {"Étape française"},
 		"en": {localeDemoTexts["en"].step1, localeDemoTexts["en"].step2},
@@ -787,19 +823,18 @@ func TestLocaleTextFallbackOrderWithPerFieldTranslation(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		active   string
-		values   challenges.LocalizedText
-		original string
-		want     string
+		active string
+		values challenges.LocalizedText
+		want   string
 	}{
-		{"fr", challenges.LocalizedText{"fr": "Français", "en": "English"}, "original", "Français"},
-		{"de", challenges.LocalizedText{"fr": "Français", "en": "English"}, "original", "English"},
-		{"fr", challenges.LocalizedText{"fr": "   ", "en": "English"}, "original", "English"},
-		{"de", challenges.LocalizedText{"fr": "Français", "en": "   "}, "original", "original"},
-		{"de", challenges.LocalizedText{"fr": "Français", "en": "   "}, "", ""},
+		{"fr", challenges.LocalizedText{"fr": "Français", "en": "English"}, "Français"},
+		{"de", challenges.LocalizedText{"fr": "Français", "en": "English"}, "English"},
+		{"fr", challenges.LocalizedText{"fr": "   ", "en": "English"}, "English"},
+		{"de", challenges.LocalizedText{"fr": "Français", "en": "   "}, ""},
+		{"de", challenges.LocalizedText{"fr": "Français"}, ""},
 	} {
-		if got := (localeChoice{active: tc.active}).text(tc.values, tc.original); got != tc.want {
-			t.Fatalf("active %q values %#v original %q: got %q, want %q", tc.active, tc.values, tc.original, got, tc.want)
+		if got := (localeChoice{active: tc.active}).text(tc.values); got != tc.want {
+			t.Fatalf("active %q values %#v: got %q, want %q", tc.active, tc.values, got, tc.want)
 		}
 	}
 }
@@ -826,7 +861,132 @@ func TestLocaleChallengeInstructionSelection(t *testing.T) {
 	}
 
 	challenge.Spec.InstructionsI18n["en"] = []string{}
-	if got := choice.challenge(challenge).Spec.Instructions; !reflect.DeepEqual(got, original) {
-		t.Fatalf("both lists empty: got %#v, want %#v", got, original)
+	challenge.Metadata.Title = "Original title"
+	challenge.Metadata.TitleI18n = challenges.LocalizedText{}
+	if got := choice.challenge(challenge); len(got.Spec.Instructions) != 0 || got.Metadata.Title != "" {
+		t.Fatalf("no usable entries: instructions=%#v title=%q", got.Spec.Instructions, got.Metadata.Title)
+	}
+}
+
+func TestLocaleEmptyUsableEntriesRenderPagesWithoutSteps(t *testing.T) {
+	root := t.TempDir()
+	writeLocalePackage(t, root, localeDemoID, fullLocaleChallengeYAML(localeDemoID))
+	s := newLocaleFixtureServer(t, root, Config{DefaultLocale: "en"})
+	challenge, ok := s.challenges.Get(localeDemoID)
+	if !ok {
+		t.Fatal("challenge fixture missing")
+	}
+	challenge.Metadata.Title = "Canonical Title"
+	challenge.Metadata.TitleI18n = challenges.LocalizedText{"de": "   ", "en": ""}
+	challenge.Spec.Summary = "Canonical Summary"
+	challenge.Spec.SummaryI18n = challenges.LocalizedText{"de": "", "en": " "}
+	challenge.Spec.Instructions = []string{"Canonical step"}
+	challenge.Spec.InstructionsI18n = map[string][]string{"de": {}, "en": {}}
+	challenge.Spec.Hints = append([]challenges.Hint(nil), challenge.Spec.Hints...)
+	challenge.Spec.Hints[0].Title = "Canonical Hint"
+	challenge.Spec.Hints[0].TitleI18n = challenges.LocalizedText{"de": " ", "en": ""}
+
+	locale := localeChoice{active: "de"}
+	localized := locale.challenge(challenge)
+	if localized.Metadata.Title != "" || localized.Spec.Summary != "" ||
+		len(localized.Spec.Instructions) != 0 || localized.Spec.Hints[0].Title != "" {
+		t.Fatalf("no usable map entries: title=%q summary=%q instructions=%#v hints=%#v",
+			localized.Metadata.Title, localized.Spec.Summary, localized.Spec.Instructions, localized.Spec.Hints)
+	}
+	if got := locale.results(localized, nil); len(got) != 0 {
+		t.Fatalf("nil results = %#v", got)
+	}
+	if got := locale.results(localized, []progress.CheckResult{}); len(got) != 0 {
+		t.Fatalf("empty results = %#v", got)
+	}
+
+	for _, name := range []string{"index", "challenge"} {
+		var data any
+		if name == "index" {
+			data = challengeListPageData{Locale: "de", Languages: s.languages(), Challenges: []challengeListItem{{Challenge: localized}}}
+		} else {
+			data = challengePageData{Locale: "de", Languages: s.languages(), Challenge: localized}
+		}
+		w := httptest.NewRecorder()
+		s.render(w, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/challenges/"+localeDemoID, nil), name, data)
+		if w.Code != http.StatusOK {
+			t.Fatalf("render %s: status %d: %s", name, w.Code, w.Body.String())
+		}
+		body := w.Body.String()
+		for _, canonical := range []string{"Canonical Title", "Canonical Summary", "Canonical step", "Canonical Hint"} {
+			if strings.Contains(body, canonical) {
+				t.Fatalf("render %s leaked canonical text %q", name, canonical)
+			}
+		}
+		if name == "challenge" {
+			start, end := strings.Index(body, "<ol>"), strings.Index(body, "</ol>")
+			if start < 0 || end <= start || strings.Contains(body[start:end], "<li>") {
+				t.Fatalf("detail rendered steps: %s", body)
+			}
+		}
+	}
+}
+
+func TestLocaleLocalizationLeavesRegistryChallengeUntouched(t *testing.T) {
+	root := t.TempDir()
+	writeLocalePackage(t, root, localeDemoID, fullLocaleChallengeYAML(localeDemoID))
+	s := newLocaleFixtureServer(t, root, Config{DefaultLocale: "en"})
+	s.loadTarget = func(context.Context) (*kube.Target, error) { return newFakeTarget("immutable"), nil }
+	s.verifierFactory = func(*kube.Target) (challengeVerifier, error) { return &fakeVerifier{}, nil }
+	handler := s.Routes()
+	before, ok := s.challenges.Get(localeDemoID)
+	if !ok {
+		t.Fatal("challenge fixture missing")
+	}
+	wantTitle := "English Title"
+	wantSummary := "English summary"
+	wantInstructions := []string{"First English step", "Second English step"}
+	wantHintTitle := "English Hint Title"
+	beforeChecks := append([]challenges.Check(nil), before.Spec.Checks...)
+
+	for _, locale := range []string{"de", "en"} {
+		cookie := preferenceCookie(locale)
+		for _, path := range []string{
+			"/challenges",
+			"/challenges/" + localeDemoID,
+			"/api/challenges/" + localeDemoID + "/hints/1",
+			"/api/challenges/" + localeDemoID + "/solution",
+		} {
+			w := languageRequest(handler, http.MethodGet, path, "", cookie)
+			if w.Code != http.StatusOK {
+				t.Fatalf("GET %s: status %d: %s", path, w.Code, w.Body.String())
+			}
+		}
+		w := languageRequest(handler, http.MethodPost, "/api/challenges/"+localeDemoID+"/verify", "", cookie)
+		if w.Code != http.StatusOK {
+			t.Fatalf("POST verify: status %d: %s", w.Code, w.Body.String())
+		}
+	}
+
+	thirdCopy := before
+	localized := (localeChoice{active: "fr"}).challenge(thirdCopy)
+	if localized.Metadata.Title != wantTitle {
+		t.Fatalf("third-locale title = %q", localized.Metadata.Title)
+	}
+	localized.Spec.Instructions[0] = "MUTATED instruction"
+	localized.Spec.Hints[0].Title = "MUTATED hint title"
+
+	after, ok := s.challenges.Get(localeDemoID)
+	if !ok {
+		t.Fatal("challenge fixture missing after requests")
+	}
+	for label, c := range map[string]challenges.Challenge{"registry": after, "caller copy": thirdCopy} {
+		if c.Metadata.Title != wantTitle || c.Metadata.TitleI18n["en"] != wantTitle ||
+			c.Spec.Summary != wantSummary || c.Spec.SummaryI18n["en"] != wantSummary ||
+			!reflect.DeepEqual(c.Spec.Instructions, wantInstructions) ||
+			!reflect.DeepEqual(c.Spec.InstructionsI18n["en"], wantInstructions) ||
+			len(c.Spec.Hints) != 1 || c.Spec.Hints[0].Title != wantHintTitle ||
+			c.Spec.Hints[0].TitleI18n["en"] != wantHintTitle {
+			t.Fatalf("%s challenge changed after localized mutation: title=%q titleI18n=%q summary=%q instructions=%#v instructionsI18n=%#v hints=%#v",
+				label, c.Metadata.Title, c.Metadata.TitleI18n["en"], c.Spec.Summary, c.Spec.Instructions, c.Spec.InstructionsI18n["en"], c.Spec.Hints)
+		}
+	}
+	if !reflect.DeepEqual(after.Spec.Checks, beforeChecks) {
+		t.Fatalf("registry checks changed: %#v", after.Spec.Checks)
 	}
 }

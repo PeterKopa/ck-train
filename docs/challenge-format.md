@@ -43,11 +43,10 @@ mapping keys produce a `parse <path>: ...` error; this applies to challenge
 definitions, not to referenced Kubernetes manifests.
 
 ```yaml
-apiVersion: cktrain.dev/v1alpha1  # Required exact value
+apiVersion: cktrain.dev/v1alpha1   # Required exact value
 kind: Challenge                   # Required exact value
 metadata:
   id: <string>                    # Unique identifier, must match directory name
-  title: <string>                 # Single-language title (optional with titleI18n)
   titleI18n:                      # Multilingual title map
     en: <string>                  # Required in multilingual packages
     de: <string>                  # Required by LoadDir
@@ -57,12 +56,9 @@ metadata:
 
 spec:
   cluster: kind                   # Required exact value (currently only "kind")
-  summary: <string>               # Single-language summary (optional with summaryI18n)
   summaryI18n:                    # Multilingual summary map
     en: <string>
     de: <string>
-  instructions:                   # Single-language ordered steps (optional with instructionsI18n)
-    - <string>
   instructionsI18n:               # Multilingual ordered steps
     en:
       - <string>
@@ -79,14 +75,13 @@ spec:
       - <path>                    # Optional: manifests re-applied after delete
 
   hints:
-    - title: <string>             # Single-language hint title (optional with titleI18n)
-      titleI18n:                  # Multilingual hint title
+    - titleI18n:                  # Multilingual hint title
         en: <string>
         de: <string>
-      file: <path>                # Markdown hint file (optional with complete textI18n)
       textI18n:                   # Multilingual inline hint body
         en: <string>
         de: <string>
+      # file: <path>              # Optional Markdown path; validated if supplied
 
   solution:
     file: <path>                  # Path to the YAML reference solution
@@ -95,15 +90,20 @@ spec:
       de: <string>
 
   checks:
-    - <Check>                     # List of declarative verification checks
+    - id: <string>                # Unique identifier within the challenge
+      type: <string>              # See Check Types for type-specific fields
+      messageI18n:                # Multilingual check message
+        en: <string>
+        de: <string>
+      resource: <ResourceRef>     # Kubernetes object to inspect
 ```
 
-The fields `metadata.title`, `spec.summary`, `spec.instructions`,
-`hints[].title`, `hints[].file` and `checks[].message` are the single-language
-fields. The `I18n` maps carry the multilingual form of the same text, and the
-check fields include `messageI18n` alongside `message`. A package with any
-translation map uses the multilingual form; a package with none uses the
-single-language fields. See [Localized challenge text](#localized-challenge-text).
+Use translation maps for challenge text as shown above. A package with any
+translation map uses multilingual validation. Packages without translation maps
+use `metadata.title`, `spec.summary`, `spec.instructions`, `hints[].title`,
+`hints[].file` and `checks[].message`, as shown in the
+[single-language example](#single-language-example) under
+[Localized challenge text](#localized-challenge-text).
 
 `apiVersion` must be exactly `cktrain.dev/v1alpha1`, `kind` must be exactly
 `Challenge`, and `spec.cluster` must be exactly `kind`. Missing or unsupported
@@ -160,6 +160,8 @@ Keep IDs, file paths, setup, reset, resource references and expected values
 shared. A hint's `textI18n` holds inline Markdown, so `file` is optional for a
 multilingual hint; a supplied `file` keeps path validation. A solution's
 `explanationI18n` describes the solution while the manifest stays in `file`.
+
+### Single-language example
 
 A package with no translation map keeps its single-language fields and continues
 to load unchanged:
@@ -218,11 +220,12 @@ A package without translation maps keeps its original wording. The loader
 copies the original title, summary, steps, hint titles and bodies, and check
 messages into the in-memory `en` entries. This compatibility key does not
 indicate the source language. Loading leaves files on disk unchanged.
-Hint files must be readable at load time for these packages.
+For single-language packages, the loader reads the hint file at load time and
+the UI serves the resulting `en` map entry.
 
 Both shipped challenges include German and English text in the maps, with
-inline hints and no hint Markdown files. The UI selects each field in the
-active language, then the `en` entry, then the original value. See
+inline hints and no hint Markdown files. The UI selects each display field from
+its translation map: the negotiated locale first, then `en`. See
 [language selection](api.md#language-selection).
 The E2E fixture rewrites namespace references in translations just as it
 does in the original instructions.
@@ -240,14 +243,13 @@ fields.
 |-------|------|----------|-------------|
 | `id` | string | yes | Unique identifier within the challenge |
 | `type` | string | yes | Check type (see below) |
-| `message` | string | single-language packages | Human-readable description shown in the UI |
-| `messageI18n` | map[string]string | multilingual packages | Localized descriptions keyed by required locale |
+| `messageI18n` | map[string]string | multilingual packages | Display descriptions keyed by locale, with an entry for each required locale |
+| `message` | string | single-language packages | Source description copied into the in-memory `messageI18n.en` entry at load time |
 | `resource` | ResourceRef | yes | The Kubernetes object to inspect |
 
-Check IDs must be unique within `spec.checks`. The check examples below show
-the single-language `message` field; a multilingual package supplies
-`messageI18n` instead, as shown under
-[Localized challenge text](#localized-challenge-text).
+Check IDs must be unique within `spec.checks`. The examples below use
+`messageI18n`. For a package without translation maps, use `message` as shown in
+the [single-language example](#single-language-example).
 
 ### `ResourceRef`
 
@@ -268,7 +270,7 @@ Passes if the referenced resource can be fetched without a 404.
 ```yaml
 - id: namespace-exists
   type: resource_exists
-  message: Namespace exam-basic exists.
+  messageI18n: {de: Namespace exam-basic existiert., en: Namespace exam-basic exists.}
   resource:
     apiVersion: v1
     kind: Namespace
@@ -285,7 +287,7 @@ value. Nested fields are supported (e.g. `spec.template.metadata.labels.app`).
 ```yaml
 - id: deployment-replicas
   type: field_equals
-  message: Deployment has exactly 3 replicas.
+  messageI18n: {de: Das Deployment hat genau 3 Replikate., en: Deployment has exactly 3 replicas.}
   resource:
     apiVersion: apps/v1
     kind: Deployment
@@ -309,7 +311,7 @@ Passes if a named container inside a pod template uses the specified image.
 ```yaml
 - id: container-image
   type: container_image
-  message: Container web uses nginx:1.27.
+  messageI18n: {de: Container web verwendet nginx:1.27., en: Container web uses nginx:1.27.}
   resource:
     apiVersion: apps/v1
     kind: Deployment
@@ -333,7 +335,7 @@ Passes if `status.availableReplicas` is greater than or equal to `minAvailable`.
 ```yaml
 - id: deployment-available
   type: deployment_available
-  message: All 3 replicas are available.
+  messageI18n: {de: Alle 3 Replikate sind verfügbar., en: All 3 replicas are available.}
   resource:
     apiVersion: apps/v1
     kind: Deployment
@@ -356,7 +358,7 @@ checking the target port.
 ```yaml
 - id: service-port
   type: service_port
-  message: Service web exposes port 80.
+  messageI18n: {de: Service web stellt Port 80 bereit., en: Service web exposes port 80.}
   resource:
     apiVersion: v1
     kind: Service
@@ -387,7 +389,7 @@ and a missing key fails with
 ```yaml
 - id: configmap-key
   type: configmap_key_exists
-  message: ConfigMap web contains key app.conf.
+  messageI18n: {de: ConfigMap web enthält den Schlüssel app.conf., en: ConfigMap web contains key app.conf.}
   resource:
     apiVersion: v1
     kind: ConfigMap
@@ -416,7 +418,7 @@ fails with `Schlüssel "<key>" in Secret/<name> nicht gefunden`.
 ```yaml
 - id: secret-key
   type: secret_key_exists
-  message: Secret credentials contains key password.
+  messageI18n: {de: Secret credentials enthält den Schlüssel password., en: Secret credentials contains key password.}
   resource:
     apiVersion: v1
     kind: Secret

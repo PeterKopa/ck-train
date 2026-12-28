@@ -966,7 +966,25 @@ func singleLanguageGUITestFiles(id string) func(namespace string) map[string]str
 	}
 }
 
-func TestLocalizedGUIChallengeSelectsGermanOrBaseText(t *testing.T) {
+func untranslatedGUIChallengeFixture() guiLocalizedChallenge {
+	return localizedGUIChallenge(challenges.Challenge{
+		Metadata: challenges.Metadata{Title: "Titel Basis", TitleI18n: challenges.LocalizedText{"de": "   "}},
+		Spec: challenges.Spec{
+			Summary:          "Zusammenfassung Basis",
+			SummaryI18n:      challenges.LocalizedText{"de": "", "en": " "},
+			Instructions:     []string{"Schritt Basis"},
+			InstructionsI18n: map[string][]string{"de": {}, "en": {}},
+			Hints:            []challenges.Hint{{Title: "Hinweis Basis", TitleI18n: challenges.LocalizedText{"de": " "}}},
+			Checks: []challenges.Check{{
+				ID:          "check",
+				Message:     "Meldung Basis",
+				MessageI18n: challenges.LocalizedText{"de": "", "en": "   "},
+			}},
+		},
+	}, guiLocale)
+}
+
+func TestLocalizedGUIChallengeSelectsGermanOrEnglishMapText(t *testing.T) {
 	const newNamespace = "ck-train-e2e-gui-de"
 	multilingual := materializedGUITestChallenge(t, "inline-hints", newNamespace, multilingualGUITestFiles("inline-hints"))
 	canonicalChecks := append([]challenges.Check(nil), multilingual.Challenge.Spec.Checks...)
@@ -1053,20 +1071,39 @@ func TestLocalizedGUIChallengeSelectsGermanOrBaseText(t *testing.T) {
 		t.Fatalf("English fallback = %#v", fallback)
 	}
 
-	base := localizedGUIChallenge(challenges.Challenge{
-		Metadata: challenges.Metadata{Title: "Titel Basis"},
-		Spec: challenges.Spec{
-			Summary:      "Zusammenfassung Basis",
-			Instructions: []string{"Schritt Basis"},
-			Hints:        []challenges.Hint{{Title: "Hinweis Basis"}},
-			Checks:       []challenges.Check{{ID: "check", Message: "Meldung Basis"}},
-		},
-	}, guiLocale)
-	if base.Title != "Titel Basis" || base.Summary != "Zusammenfassung Basis" ||
-		!reflect.DeepEqual(base.Instructions, []string{"Schritt Basis"}) ||
-		!reflect.DeepEqual(base.HintTitles, []string{"Hinweis Basis"}) ||
-		len(base.Checks) != 1 || base.Checks[0].Message != "Meldung Basis" {
-		t.Fatalf("base text fallback = %#v", base)
+	untranslated := untranslatedGUIChallengeFixture()
+	if untranslated.Title != "" || untranslated.Summary != "" ||
+		len(untranslated.Instructions) != 0 ||
+		!reflect.DeepEqual(untranslated.HintTitles, []string{""}) ||
+		len(untranslated.Checks) != 1 || untranslated.Checks[0].Message != "" {
+		t.Fatalf("untranslated fallback = %#v", untranslated)
+	}
+}
+
+func TestGUIEmptyLocalizedEnvMediaGuardHasNoFalsePositives(t *testing.T) {
+	const expectedURL = "http://127.0.0.1:8080/challenges/empty"
+	untranslated := untranslatedGUIChallengeFixture()
+	env := channelEnv{
+		ChallengeTitle:   untranslated.Title,
+		ChallengeSummary: untranslated.Summary,
+		Instructions:     untranslated.Instructions,
+		HintTitles:       untranslated.HintTitles,
+		ExpectedChecks:   untranslated.Checks,
+	}
+	if env.ChallengeTitle != "" || env.ChallengeSummary != "" || len(env.Instructions) != 0 ||
+		!reflect.DeepEqual(env.HintTitles, []string{""}) ||
+		len(env.ExpectedChecks) != 1 || env.ExpectedChecks[0].Message != "" {
+		t.Fatalf("empty localized env = %#v", env)
+	}
+	guard := buildMediaGuard(expectedURL, env)
+	guard.ObserveNavigation(expectedURL, 200)
+	guard.ObserveVisibleLine("ck-train>")
+	if !guard.Eligible() {
+		t.Fatalf("empty localized env rejected trusted line: %s", guard.Reason())
+	}
+	guard.ObserveVisibleLine("unrelated output line")
+	if guard.Eligible() || guard.Reason() != "unknown_visible_text" {
+		t.Fatalf("unexpected line accepted: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
 	}
 }
 

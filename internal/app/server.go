@@ -559,12 +559,7 @@ func (s *Server) handleHint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hint, content, err := challenge.HintContent(level - 1)
-	if err != nil {
-		attrs := append([]any{"operation", "hint", "challenge", challenge.Metadata.ID}, safeErrorAttrs(err)...)
-		writeJSONError(w, r, http.StatusInternalServerError, "hint unavailable", attrs...)
-		return
-	}
+	hint := challenge.Spec.Hints[level-1]
 
 	if err := s.progress.RecordHint(challenge.Metadata.ID, level); err != nil {
 		attrs := append([]any{"operation", "hint", "challenge", challenge.Metadata.ID}, safeErrorAttrs(err)...)
@@ -573,7 +568,7 @@ func (s *Server) handleHint(w http.ResponseWriter, r *http.Request) {
 	}
 
 	locale := s.requestLocale(w, r)
-	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "level": level, "title": locale.text(hint.TitleI18n, hint.Title), "content": locale.text(hint.TextI18n, content)})
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "level": level, "title": locale.text(hint.TitleI18n), "content": locale.text(hint.TextI18n)})
 }
 
 func (s *Server) handleSolution(w http.ResponseWriter, r *http.Request) {
@@ -603,7 +598,7 @@ func (s *Server) handleSolution(w http.ResponseWriter, r *http.Request) {
 
 	locale := s.requestLocale(w, r)
 	response := map[string]any{"ok": true, "content": content}
-	if explanation := locale.text(challenge.Spec.Solution.ExplanationI18n, ""); explanation != "" {
+	if explanation := locale.text(challenge.Spec.Solution.ExplanationI18n); explanation != "" {
 		response["explanation"] = explanation
 	}
 	s.writeJSON(w, http.StatusOK, response)

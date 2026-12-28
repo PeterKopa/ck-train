@@ -699,17 +699,17 @@ type guiLocalizedChallenge struct {
 	Checks       []challenges.Check
 }
 
-func guiLocalizedText(locale string, translations challenges.LocalizedText, base string) string {
+func guiLocalizedText(locale string, translations challenges.LocalizedText) string {
 	for _, key := range []string{locale, "en"} {
 		if value := translations[key]; strings.TrimSpace(value) != "" {
 			return value
 		}
 	}
-	return base
+	return ""
 }
 
 func localizedGUIChallenge(challenge challenges.Challenge, locale string) guiLocalizedChallenge {
-	instructions := append([]string(nil), challenge.Spec.Instructions...)
+	var instructions []string
 	for _, key := range []string{locale, "en"} {
 		if steps := challenge.Spec.InstructionsI18n[key]; len(steps) > 0 {
 			instructions = append([]string(nil), steps...)
@@ -718,15 +718,15 @@ func localizedGUIChallenge(challenge challenges.Challenge, locale string) guiLoc
 	}
 	hintTitles := make([]string, 0, len(challenge.Spec.Hints))
 	for _, hint := range challenge.Spec.Hints {
-		hintTitles = append(hintTitles, guiLocalizedText(locale, hint.TitleI18n, hint.Title))
+		hintTitles = append(hintTitles, guiLocalizedText(locale, hint.TitleI18n))
 	}
 	checks := append([]challenges.Check(nil), challenge.Spec.Checks...)
 	for index := range checks {
-		checks[index].Message = guiLocalizedText(locale, checks[index].MessageI18n, checks[index].Message)
+		checks[index].Message = guiLocalizedText(locale, checks[index].MessageI18n)
 	}
 	return guiLocalizedChallenge{
-		Title:        guiLocalizedText(locale, challenge.Metadata.TitleI18n, challenge.Metadata.Title),
-		Summary:      guiLocalizedText(locale, challenge.Spec.SummaryI18n, challenge.Spec.Summary),
+		Title:        guiLocalizedText(locale, challenge.Metadata.TitleI18n),
+		Summary:      guiLocalizedText(locale, challenge.Spec.SummaryI18n),
 		Instructions: instructions,
 		HintTitles:   hintTitles,
 		Checks:       checks,
