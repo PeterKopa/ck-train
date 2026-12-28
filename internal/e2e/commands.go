@@ -76,9 +76,6 @@ func validateCommand(raw, namespace string) (command, error) {
 	if strings.ContainsRune(raw, 0) {
 		return command{}, errors.New("command contains a control character")
 	}
-	if strings.Count(raw, namespacePlaceholder) != 1 {
-		return command{}, errors.New("command must contain exactly one {{namespace}} placeholder")
-	}
 	tokens, err := tokenizeCommandLine(raw)
 	if err != nil {
 		return command{}, err
@@ -179,13 +176,29 @@ func validateCommand(raw, namespace string) (command, error) {
 	if err := validateCommandFamily(positionals, flags, namespace); err != nil {
 		return command{}, err
 	}
+	if err := validateNamespacePlaceholders(raw, positionals); err != nil {
+		return command{}, err
+	}
 
 	argv := make([]string, 0, len(tokens)-1)
 	for _, token := range tokens[1:] {
-		argv = append(argv, strings.Replace(token, namespacePlaceholder, namespace, 1))
+		argv = append(argv, strings.ReplaceAll(token, namespacePlaceholder, namespace))
 	}
-	expanded := strings.Replace(raw, namespacePlaceholder, namespace, 1)
+	expanded := strings.ReplaceAll(raw, namespacePlaceholder, namespace)
 	return command{ExpandedText: expanded, Argv: argv}, nil
+}
+
+func validateNamespacePlaceholders(raw string, positionals []string) error {
+	if len(positionals) >= 2 && positionals[0] == "create" && positionals[1] == "rolebinding" {
+		if strings.Count(raw, namespacePlaceholder) != 2 {
+			return errors.New("create rolebinding must contain exactly two {{namespace}} placeholders")
+		}
+		return nil
+	}
+	if strings.Count(raw, namespacePlaceholder) != 1 {
+		return errors.New("command must contain exactly one {{namespace}} placeholder")
+	}
+	return nil
 }
 
 func canonicalLongFlag(name string) (string, bool) {
@@ -206,6 +219,14 @@ func canonicalLongFlag(name string) (string, bool) {
 		return "type", true
 	case "patch":
 		return "patch", true
+	case "verb":
+		return "verb", true
+	case "resource":
+		return "resource", true
+	case "role":
+		return "role", true
+	case "serviceaccount":
+		return "serviceaccount", true
 	default:
 		return "", false
 	}
@@ -303,8 +324,135 @@ func validateCommandFamily(positionals []string, flags map[string]string, namesp
 			}
 		}
 		return nil
+	case "create role":
+		if len(positionals) != 3 {
+			return errors.New("create role requires exactly one name")
+		}
+		if err := validateDNSSubdomain(positionals[2], "role name"); err != nil {
+			return err
+		}
+		if err := requireAllowedFlags(flags, "namespace", "verb", "resource"); err != nil {
+			return err
+		}
+		verbValue, ok := flags["verb"]
+		if !ok {
+			return errors.New("create role requires --verb")
+		}
+		if err := validatePolicyRuleVerbs(verbValue); err != nil {
+			return err
+		}
+		resourceValue, ok := flags["resource"]
+		if !ok {
+			return errors.New("create role requires --resource")
+		}
+		if err := validatePolicyRuleResources(resourceValue); err != nil {
+			return err
+		}
+		return nil
+	case "create rolebinding":
+		if len(positionals) != 3 {
+			return errors.New("create rolebinding requires exactly one name")
+		}
+		if err := validateDNSSubdomain(positionals[2], "rolebinding name"); err != nil {
+			return err
+		}
+		if err := requireAllowedFlags(flags, "namespace", "role", "serviceaccount"); err != nil {
+			return err
+		}
+		roleValue, ok := flags["role"]
+		if !ok {
+			return errors.New("create rolebinding requires --role")
+		}
+		if err := validateDNSSubdomain(roleValue, "role name"); err != nil {
+			return err
+		}
+		serviceAccountValue, ok := flags["serviceaccount"]
+		if !ok {
+			return errors.New("create rolebinding requires --serviceaccount")
+		}
+		serviceAccountNamespace, serviceAccountName, found := strings.Cut(serviceAccountValue, ":")
+		if !found {
+			return errors.New("serviceaccount must be <namespace>:<name>")
+		}
+		if serviceAccountNamespace != namespacePlaceholder {
+			return errors.New("serviceaccount namespace must be the {{namespace}} placeholder")
+		}
+		if err := validateDNSSubdomain(serviceAccountName, "serviceaccount name"); err != nil {
+			return err
+		}
+		return nil
 	default:
 		return fmt.Errorf("unsupported kubectl command %q %q", positionals[0], positionals[1])
+	}
+}
+
+func validatePolicyRuleVerbs(value string) error {
+	seen := make(map[string]struct{})
+	for _, verb := range strings.Split(value, ",") {
+		if verb == "" {
+			return errors.New("verb list contains an empty entry")
+		}
+		if verb == "*" {
+			return errors.New("wildcard verb is not supported")
+		}
+		if !isStandardPolicyVerb(verb) {
+			return fmt.Errorf("verb %q is not a standard resource verb", verb)
+		}
+		if _, duplicate := seen[verb]; duplicate {
+			return fmt.Errorf("duplicate verb %q", verb)
+		}
+		seen[verb] = struct{}{}
+	}
+	return nil
+}
+
+// isStandardPolicyVerb and isCoreResourceName are intentionally static,
+// cluster-independent syntax allowlists. The core-group list is a curated
+// subset; non-core resources require the explicit resource.group form.
+func isStandardPolicyVerb(verb string) bool {
+	switch verb {
+	case "get", "delete", "list", "create", "update", "patch", "watch", "proxy", "deletecollection", "use", "bind", "escalate", "impersonate":
+		return true
+	default:
+		return false
+	}
+}
+
+func validatePolicyRuleResources(value string) error {
+	seen := make(map[string]struct{})
+	for _, entry := range strings.Split(value, ",") {
+		if entry == "" {
+			return errors.New("resource list contains an empty entry")
+		}
+		if entry == "*" {
+			return errors.New("wildcard resource is not supported")
+		}
+		resource, group, hasGroup := strings.Cut(entry, ".")
+		if err := validateDNSSubdomain(resource, "resource"); err != nil {
+			return err
+		}
+		if hasGroup {
+			if err := validateDNSSubdomain(group, "resource group"); err != nil {
+				return err
+			}
+		} else if !isCoreResourceName(resource) {
+			return fmt.Errorf("resource %q must include its API group", entry)
+		}
+		if _, duplicate := seen[entry]; duplicate {
+			return fmt.Errorf("duplicate resource %q", entry)
+		}
+		seen[entry] = struct{}{}
+	}
+	return nil
+}
+
+func isCoreResourceName(name string) bool {
+	switch name {
+	case "pods", "services", "configmaps", "secrets", "namespaces", "serviceaccounts",
+		"persistentvolumes", "persistentvolumeclaims", "nodes", "events", "endpoints":
+		return true
+	default:
+		return false
 	}
 }
 

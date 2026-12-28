@@ -1,0 +1,159 @@
+apiVersion: cktrain.dev/v1alpha1
+kind: Challenge
+metadata:
+  id: rbac-service-account
+  titleI18n:
+    de: ServiceAccount Lesezugriff auf Deployments geben
+    en: Grant a ServiceAccount read access to Deployments
+  difficulty: intermediate
+  tags:
+    - cka
+    - ckad
+    - rbac
+    - serviceaccount
+spec:
+  cluster: kind
+  summaryI18n:
+    de: Ein CI-ServiceAccount läuft im Namespace exam-rbac und soll Deployments lesen dürfen. Gib genau diese Rechte mit einer Role und einem RoleBinding.
+    en: A CI ServiceAccount runs in the exam-rbac namespace and needs to read Deployments. Grant exactly those permissions with a Role and a RoleBinding.
+  instructionsI18n:
+    de:
+      - Erstelle eine Role namens deployment-reader im Namespace exam-rbac, die get, list und watch für Deployments (apps/v1) erlaubt.
+      - Erstelle ein RoleBinding namens deployment-reader-binding im Namespace exam-rbac, das die Role deployment-reader an den ServiceAccount ci-runner im Namespace exam-rbac bindet.
+      - Klicke auf Prüfen, um zu bestätigen, dass ci-runner Deployments im Namespace exam-rbac lesen darf.
+    en:
+      - Create a Role named deployment-reader in the exam-rbac namespace that allows get, list, and watch on Deployments (apps/v1).
+      - Create a RoleBinding named deployment-reader-binding in the exam-rbac namespace that binds the deployment-reader Role to the ci-runner ServiceAccount in the exam-rbac namespace.
+      - Run Verify to confirm that ci-runner can read Deployments in the exam-rbac namespace.
+  setup:
+    apply:
+      - setup/namespace.yaml
+      - setup/serviceaccount.yaml
+  reset:
+    delete:
+      - solution/solution.yaml
+      - setup/serviceaccount.yaml
+      - setup/namespace.yaml
+  hints:
+    - titleI18n:
+        de: Role-Regel definieren
+        en: Define the Role rule
+      textI18n:
+        de: |
+          Deployments gehören zur API-Gruppe `apps`, daher gibst du die Ressource als `<Ressource>.<Gruppe>` an. Eine Role gilt nur innerhalb ihres eigenen Namespace.
+
+          `kubectl create role` nimmt die Verben und die Ressourcengruppe ausdrücklich entgegen:
+
+          ```sh
+          kubectl create role <name> --verb=<verbs> --resource=<resource>.<group> -n <namespace>
+          ```
+
+          Ein YAML-Manifest mit einer `rules`-Liste ist ebenso ein gültiger Weg.
+        en: |
+          Deployments belong to the `apps` API group, so pass the resource as `<resource>.<group>`. A Role applies only within its own namespace.
+
+          `kubectl create role` takes the verbs and the resource group explicitly:
+
+          ```sh
+          kubectl create role <name> --verb=<verbs> --resource=<resource>.<group> -n <namespace>
+          ```
+
+          A YAML manifest with a `rules` list is an equally valid path.
+    - titleI18n:
+        de: Role an den ServiceAccount binden
+        en: Bind the Role to the ServiceAccount
+      textI18n:
+        de: |
+          Eine Role wirkt nur über ein RoleBinding. `kubectl create rolebinding` verbindet eine Role mit einem ServiceAccount über `--role` und `--serviceaccount=<namespace>:<name>`.
+
+          Der ServiceAccount-Eintrag in der Subjektliste enthält seinen Namespace: Verwende hier den Namespace der Aufgabe.
+
+          ```sh
+          kubectl create rolebinding <name> --role=<role> --serviceaccount=<namespace>:<name> -n <namespace>
+          ```
+        en: |
+          A Role takes effect only through a RoleBinding. `kubectl create rolebinding` binds a Role to a ServiceAccount with `--role` and `--serviceaccount=<namespace>:<name>`.
+
+          The ServiceAccount entry in the subject list includes its namespace: use the challenge namespace here.
+
+          ```sh
+          kubectl create rolebinding <name> --role=<role> --serviceaccount=<namespace>:<name> -n <namespace>
+          ```
+  solution:
+    file: solution/solution.yaml
+    explanationI18n:
+      de: Die Role deployment-reader erlaubt get, list und watch für Deployments der API-Gruppe apps. Das RoleBinding deployment-reader-binding gibt dem ServiceAccount ci-runner im Namespace exam-rbac diese Rechte.
+      en: The deployment-reader Role allows get, list, and watch on Deployments in the apps API group. The deployment-reader-binding RoleBinding grants those permissions to the ci-runner ServiceAccount in the exam-rbac namespace.
+  checks:
+    - id: serviceaccount-exists
+      type: resource_exists
+      messageI18n:
+        de: Der ServiceAccount ci-runner existiert im Namespace exam-rbac.
+        en: The ci-runner ServiceAccount exists in the exam-rbac namespace.
+      resource:
+        apiVersion: v1
+        kind: ServiceAccount
+        namespace: exam-rbac
+        name: ci-runner
+    - id: role-exists
+      type: resource_exists
+      messageI18n:
+        de: Die Role deployment-reader existiert im Namespace exam-rbac.
+        en: The deployment-reader Role exists in the exam-rbac namespace.
+      resource:
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        namespace: exam-rbac
+        name: deployment-reader
+    - id: rolebinding-exists
+      type: resource_exists
+      messageI18n:
+        de: Das RoleBinding deployment-reader-binding existiert im Namespace exam-rbac.
+        en: The deployment-reader-binding RoleBinding exists in the exam-rbac namespace.
+      resource:
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        namespace: exam-rbac
+        name: deployment-reader-binding
+    - id: deployment-get
+      type: rbac_can_i
+      messageI18n:
+        de: Der ServiceAccount ci-runner darf Deployments im Namespace exam-rbac abrufen.
+        en: The ci-runner ServiceAccount can get Deployments in the exam-rbac namespace.
+      verb: get
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: exam-rbac
+      subject:
+        kind: ServiceAccount
+        name: ci-runner
+        namespace: exam-rbac
+    - id: deployment-list
+      type: rbac_can_i
+      messageI18n:
+        de: Der ServiceAccount ci-runner darf Deployments im Namespace exam-rbac auflisten.
+        en: The ci-runner ServiceAccount can list Deployments in the exam-rbac namespace.
+      verb: list
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: exam-rbac
+      subject:
+        kind: ServiceAccount
+        name: ci-runner
+        namespace: exam-rbac
+    - id: deployment-watch
+      type: rbac_can_i
+      messageI18n:
+        de: Der ServiceAccount ci-runner darf Deployments im Namespace exam-rbac beobachten.
+        en: The ci-runner ServiceAccount can watch Deployments in the exam-rbac namespace.
+      verb: watch
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: exam-rbac
+      subject:
+        kind: ServiceAccount
+        name: ci-runner
+        namespace: exam-rbac

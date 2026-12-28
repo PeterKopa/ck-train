@@ -223,7 +223,7 @@ indicate the source language. Loading leaves files on disk unchanged.
 For single-language packages, the loader reads the hint file at load time and
 the UI serves the resulting `en` map entry.
 
-Both shipped challenges include German and English text in the maps, with
+The shipped challenges include German and English text in the maps, with
 inline hints and no hint Markdown files. The UI selects each display field from
 its translation map: the negotiated locale first, then `en`. See
 [language selection](api.md#language-selection).
@@ -499,6 +499,11 @@ object.
     kind: Pod
     namespace: exam-rbac
 ```
+
+The shipped `challenges/rbac-service-account` package is a working example of
+positive `rbac_can_i` checks with a `ServiceAccount` subject and an unnamed
+`apps/v1` `Deployment` target: a pass confirms that the required access exists,
+without claiming that no additional access is granted.
 
 | Extra field | Type | Description |
 |-------------|------|-------------|

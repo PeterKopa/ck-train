@@ -19,11 +19,16 @@ import (
 )
 
 const (
-	apiVersionV1     = "v1"
-	apiVersionAppsV1 = "apps/v1"
-	kindDeployment   = "Deployment"
-	kindService      = "Service"
-	kindNamespace    = "Namespace"
+	apiVersionV1       = "v1"
+	apiVersionAppsV1   = "apps/v1"
+	apiVersionRBACV1   = "rbac.authorization.k8s.io/v1"
+	rbacAPIGroup       = "rbac.authorization.k8s.io"
+	kindDeployment     = "Deployment"
+	kindService        = "Service"
+	kindNamespace      = "Namespace"
+	kindServiceAccount = "ServiceAccount"
+	kindRole           = "Role"
+	kindRoleBinding    = "RoleBinding"
 )
 
 var (
@@ -216,6 +221,18 @@ func planFixture(opts fixtureOptions) (*fixturePlan, error) {
 				if err := validateServiceManifest(manifest.root); err != nil {
 					return nil, fmt.Errorf("%s Service: %w", file.rel, err)
 				}
+			case manifest.apiVersion == apiVersionV1 && manifest.kind == kindServiceAccount:
+				if err := validateServiceAccountManifest(manifest.root); err != nil {
+					return nil, fmt.Errorf("%s ServiceAccount: %w", file.rel, err)
+				}
+			case manifest.apiVersion == apiVersionRBACV1 && manifest.kind == kindRole:
+				if err := validateRoleManifest(manifest.root); err != nil {
+					return nil, fmt.Errorf("%s Role: %w", file.rel, err)
+				}
+			case manifest.apiVersion == apiVersionRBACV1 && manifest.kind == kindRoleBinding:
+				if err := validateRoleBindingManifest(manifest.root); err != nil {
+					return nil, fmt.Errorf("%s RoleBinding: %w", file.rel, err)
+				}
 			default:
 				return nil, fmt.Errorf("unsupported manifest %s/%s", manifest.apiVersion, manifest.kind)
 			}
@@ -260,6 +277,11 @@ func planFixture(opts fixtureOptions) (*fixturePlan, error) {
 			}
 			namespaceNode.Value = opts.Namespace
 			remappedScalars[namespaceNode] = struct{}{}
+			if manifest.apiVersion == apiVersionRBACV1 && manifest.kind == kindRoleBinding {
+				if err := remapRoleBindingSubjects(file.rel, manifest.root, oldNamespace, opts.Namespace, remappedScalars); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	for _, file := range files {
@@ -341,6 +363,35 @@ func planFixture(opts fixtureOptions) (*fixturePlan, error) {
 	}
 
 	return plan, nil
+}
+
+func remapRoleBindingSubjects(rel string, root *yaml.Node, oldNamespace, newNamespace string, remappedScalars map[*yaml.Node]struct{}) error {
+	subjects, err := mappingField(root, kindRoleBinding, "subjects")
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", rel, kindRoleBinding, err)
+	}
+	for index, subject := range subjects.Content {
+		path := fmt.Sprintf("subjects[%d]", index)
+		entries, err := mappingEntries(subject, kindRoleBinding+"."+path)
+		if err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+		namespaceNode, ok := entries["namespace"]
+		if !ok {
+			return fmt.Errorf("%s %s.%s.namespace is required", rel, kindRoleBinding, path)
+		}
+		namespace, err := scalarString(namespaceNode, kindRoleBinding+"."+path+".namespace")
+		if err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+		if namespace != oldNamespace {
+			return fmt.Errorf("%s %s %s references namespace %q instead of the suite-owned %q",
+				rel, kindRoleBinding, path, namespace, oldNamespace)
+		}
+		namespaceNode.Value = newNamespace
+		remappedScalars[namespaceNode] = struct{}{}
+	}
+	return nil
 }
 
 func validateSafeSourceTree(root string) error {
@@ -735,6 +786,9 @@ func (s *nodeSchema) validate(node *yaml.Node, path string) error {
 		if node.Kind != yaml.SequenceNode {
 			return fmt.Errorf("%s must be a list", path)
 		}
+		if s.nonEmpty && len(node.Content) == 0 {
+			return fmt.Errorf("%s must not be empty", path)
+		}
 		for index, child := range node.Content {
 			if err := s.item.validate(child, fmt.Sprintf("%s[%d]", path, index)); err != nil {
 				return err
@@ -799,6 +853,9 @@ func (s *nodeSchema) validate(node *yaml.Node, path string) error {
 	case schemaStringList:
 		if node.Kind != yaml.SequenceNode {
 			return fmt.Errorf("%s must be a list of strings", path)
+		}
+		if s.nonEmpty && len(node.Content) == 0 {
+			return fmt.Errorf("%s must not be empty", path)
 		}
 		for index, child := range node.Content {
 			if _, err := scalarString(child, fmt.Sprintf("%s[%d]", path, index)); err != nil {
@@ -902,6 +959,65 @@ var (
 			},
 		},
 	}
+
+	serviceAccountSchema = nodeSchema{
+		kind:     schemaMap,
+		required: []string{"apiVersion", "kind", "metadata"},
+		fields: map[string]*nodeSchema{
+			"apiVersion": {kind: schemaString, nonEmpty: true},
+			"kind":       {kind: schemaString, nonEmpty: true},
+			"metadata":   &metadataSchema,
+		},
+	}
+
+	roleSchema = nodeSchema{
+		kind:     schemaMap,
+		required: []string{"apiVersion", "kind", "metadata", "rules"},
+		fields: map[string]*nodeSchema{
+			"apiVersion": {kind: schemaString, nonEmpty: true},
+			"kind":       {kind: schemaString, nonEmpty: true},
+			"metadata":   &metadataSchema,
+			"rules": {kind: schemaList, nonEmpty: true, item: &nodeSchema{
+				kind:     schemaMap,
+				required: []string{"apiGroups", "resources", "verbs"},
+				fields: map[string]*nodeSchema{
+					"apiGroups":     {kind: schemaStringList, nonEmpty: true},
+					"resources":     {kind: schemaStringList, nonEmpty: true},
+					"verbs":         {kind: schemaStringList, nonEmpty: true},
+					"resourceNames": {kind: schemaStringList},
+				},
+			}},
+		},
+	}
+
+	roleBindingSchema = nodeSchema{
+		kind:     schemaMap,
+		required: []string{"apiVersion", "kind", "metadata", "roleRef", "subjects"},
+		fields: map[string]*nodeSchema{
+			"apiVersion": {kind: schemaString, nonEmpty: true},
+			"kind":       {kind: schemaString, nonEmpty: true},
+			"metadata":   &metadataSchema,
+			"roleRef": {
+				kind:     schemaMap,
+				required: []string{"apiGroup", "kind", "name"},
+				fields: map[string]*nodeSchema{
+					"apiGroup": {kind: schemaString, nonEmpty: true, enum: []string{rbacAPIGroup}},
+					"kind":     {kind: schemaString, nonEmpty: true, enum: []string{kindRole}},
+					"name":     {kind: schemaString, nonEmpty: true},
+				},
+			},
+			"subjects": {kind: schemaList, nonEmpty: true, item: &nodeSchema{
+				kind:     schemaMap,
+				required: []string{"kind", "name", "namespace"},
+				fields: map[string]*nodeSchema{
+					"kind":      {kind: schemaString, nonEmpty: true, enum: []string{kindServiceAccount}},
+					"name":      {kind: schemaString, nonEmpty: true},
+					"namespace": {kind: schemaString, nonEmpty: true},
+					"apiGroup":  {kind: schemaString, enum: []string{""}},
+				},
+			}},
+		},
+	}
 )
 
 func podSpecSchema() *nodeSchema {
@@ -985,6 +1101,42 @@ func validateServiceManifest(root *yaml.Node) error {
 	kind, _ := scalarStringField(root, "kind")
 	if apiVersion != apiVersionV1 || kind != kindService {
 		return fmt.Errorf("expected %s/%s", apiVersionV1, kindService)
+	}
+	return nil
+}
+
+func validateServiceAccountManifest(root *yaml.Node) error {
+	if err := serviceAccountSchema.validate(root, "ServiceAccount"); err != nil {
+		return err
+	}
+	apiVersion, _ := scalarStringField(root, "apiVersion")
+	kind, _ := scalarStringField(root, "kind")
+	if apiVersion != apiVersionV1 || kind != kindServiceAccount {
+		return fmt.Errorf("expected %s/%s", apiVersionV1, kindServiceAccount)
+	}
+	return nil
+}
+
+func validateRoleManifest(root *yaml.Node) error {
+	if err := roleSchema.validate(root, "Role"); err != nil {
+		return err
+	}
+	apiVersion, _ := scalarStringField(root, "apiVersion")
+	kind, _ := scalarStringField(root, "kind")
+	if apiVersion != apiVersionRBACV1 || kind != kindRole {
+		return fmt.Errorf("expected %s/%s", apiVersionRBACV1, kindRole)
+	}
+	return nil
+}
+
+func validateRoleBindingManifest(root *yaml.Node) error {
+	if err := roleBindingSchema.validate(root, "RoleBinding"); err != nil {
+		return err
+	}
+	apiVersion, _ := scalarStringField(root, "apiVersion")
+	kind, _ := scalarStringField(root, "kind")
+	if apiVersion != apiVersionRBACV1 || kind != kindRoleBinding {
+		return fmt.Errorf("expected %s/%s", apiVersionRBACV1, kindRoleBinding)
 	}
 	return nil
 }
@@ -1176,31 +1328,11 @@ func remapChallengeDocument(node *yaml.Node, opts fixtureOptions, oldNamespace s
 		if err != nil {
 			return err
 		}
-		nameNode, ok := resourceEntries["name"]
-		if !ok {
-			return fmt.Errorf("%s.resource.name is required", path)
-		}
-		if _, err := scalarString(nameNode, path+".resource.name"); err != nil {
-			return err
-		}
 		namespaceNode := resourceEntries["namespace"]
-		switch {
-		case apiVersion == apiVersionV1 && kind == kindNamespace:
-			if namespaceNode != nil {
-				nsValue, err := scalarString(namespaceNode, path+".resource.namespace")
-				if err != nil {
-					return err
-				}
-				if nsValue != "" {
-					return fmt.Errorf("%s Namespace check must not set a namespace", path)
-				}
+		if checkType == "rbac_can_i" {
+			if apiVersion != apiVersionAppsV1 || kind != kindDeployment {
+				return fmt.Errorf("%s rbac_can_i uses unsupported check resource %s/%s", path, apiVersion, kind)
 			}
-			if nameNode.Value != oldNamespace {
-				return fmt.Errorf("%s Namespace check references %q instead of the suite-owned %q", path, nameNode.Value, oldNamespace)
-			}
-			nameNode.Value = opts.Namespace
-			remappedScalars[nameNode] = struct{}{}
-		case (apiVersion == apiVersionAppsV1 && kind == kindDeployment) || (apiVersion == apiVersionV1 && kind == kindService):
 			if namespaceNode == nil {
 				return fmt.Errorf("%s check must bind to the suite-owned namespace", path)
 			}
@@ -1213,8 +1345,99 @@ func remapChallengeDocument(node *yaml.Node, opts fixtureOptions, oldNamespace s
 			}
 			namespaceNode.Value = opts.Namespace
 			remappedScalars[namespaceNode] = struct{}{}
-		default:
-			return fmt.Errorf("%s uses unsupported check resource %s/%s", path, apiVersion, kind)
+			if nameNode, ok := resourceEntries["name"]; ok {
+				if _, err := scalarString(nameNode, path+".resource.name"); err != nil {
+					return err
+				}
+			}
+			verbNode, ok := entries["verb"]
+			if !ok {
+				return fmt.Errorf("%s.verb is required", path)
+			}
+			if _, err := scalarString(verbNode, path+".verb"); err != nil {
+				return err
+			}
+			subjectNode, ok := entries["subject"]
+			if !ok {
+				return fmt.Errorf("%s.subject is required", path)
+			}
+			subjectEntries, err := mappingEntries(subjectNode, path+".subject")
+			if err != nil {
+				return err
+			}
+			subjectKind, err := scalarString(subjectEntries["kind"], path+".subject.kind")
+			if err != nil {
+				return err
+			}
+			if subjectKind != kindServiceAccount {
+				return fmt.Errorf("%s rbac_can_i requires a ServiceAccount subject, got kind %q", path, subjectKind)
+			}
+			if _, err := scalarString(subjectEntries["name"], path+".subject.name"); err != nil {
+				return err
+			}
+			subjectNamespaceNode := subjectEntries["namespace"]
+			if subjectNamespaceNode == nil {
+				return fmt.Errorf("%s subject.namespace must bind to the suite-owned namespace", path)
+			}
+			subjectNamespace, err := scalarString(subjectNamespaceNode, path+".subject.namespace")
+			if err != nil {
+				return err
+			}
+			if subjectNamespace != oldNamespace {
+				return fmt.Errorf("%s check references namespace %q instead of %q", path, subjectNamespace, oldNamespace)
+			}
+			subjectNamespaceNode.Value = opts.Namespace
+			remappedScalars[subjectNamespaceNode] = struct{}{}
+		} else {
+			nameNode, ok := resourceEntries["name"]
+			if !ok {
+				return fmt.Errorf("%s.resource.name is required", path)
+			}
+			if _, err := scalarString(nameNode, path+".resource.name"); err != nil {
+				return err
+			}
+			switch {
+			case apiVersion == apiVersionV1 && kind == kindNamespace:
+				if namespaceNode != nil {
+					nsValue, err := scalarString(namespaceNode, path+".resource.namespace")
+					if err != nil {
+						return err
+					}
+					if nsValue != "" {
+						return fmt.Errorf("%s Namespace check must not set a namespace", path)
+					}
+				}
+				if nameNode.Value != oldNamespace {
+					return fmt.Errorf("%s Namespace check references %q instead of the suite-owned %q", path, nameNode.Value, oldNamespace)
+				}
+				nameNode.Value = opts.Namespace
+				remappedScalars[nameNode] = struct{}{}
+			case (apiVersion == apiVersionAppsV1 && kind == kindDeployment) ||
+				(apiVersion == apiVersionV1 && kind == kindService) ||
+				(apiVersion == apiVersionV1 && kind == kindServiceAccount) ||
+				(apiVersion == apiVersionRBACV1 && kind == kindRole) ||
+				(apiVersion == apiVersionRBACV1 && kind == kindRoleBinding):
+				rbacResource := (apiVersion == apiVersionV1 && kind == kindServiceAccount) ||
+					(apiVersion == apiVersionRBACV1 && kind == kindRole) ||
+					(apiVersion == apiVersionRBACV1 && kind == kindRoleBinding)
+				if rbacResource && checkType != "resource_exists" {
+					return fmt.Errorf("%s check type %q must be resource_exists for resource %s/%s", path, checkType, apiVersion, kind)
+				}
+				if namespaceNode == nil {
+					return fmt.Errorf("%s check must bind to the suite-owned namespace", path)
+				}
+				nsValue, err := scalarString(namespaceNode, path+".resource.namespace")
+				if err != nil {
+					return err
+				}
+				if nsValue != oldNamespace {
+					return fmt.Errorf("%s check references namespace %q instead of %q", path, nsValue, oldNamespace)
+				}
+				namespaceNode.Value = opts.Namespace
+				remappedScalars[namespaceNode] = struct{}{}
+			default:
+				return fmt.Errorf("%s uses unsupported check resource %s/%s", path, apiVersion, kind)
+			}
 		}
 		if checkType == "field_equals" {
 			valueNode, ok := entries["value"]

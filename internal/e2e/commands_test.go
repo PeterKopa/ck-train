@@ -276,3 +276,306 @@ func TestValidateJSONPatchAcceptsSupportedShapes(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateCommandTableAcceptsRBACRecipes(t *testing.T) {
+	rows := []string{
+		"command",
+		"kubectl create role deployment-reader --verb=get,list,watch --resource=deployments.apps -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+	}
+	commands, err := validateCommandTable(rows, testCommandNamespace)
+	if err != nil {
+		t.Fatalf("validateCommandTable: %v", err)
+	}
+	if len(commands) != 2 {
+		t.Fatalf("commands=%d", len(commands))
+	}
+	wantText := []string{
+		"kubectl create role deployment-reader --verb=get,list,watch --resource=deployments.apps -n " + testCommandNamespace,
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount=" + testCommandNamespace + ":ci-runner -n " + testCommandNamespace,
+	}
+	wantArgv := [][]string{
+		{"create", "role", "deployment-reader", "--verb=get,list,watch", "--resource=deployments.apps", "-n", testCommandNamespace},
+		{"create", "rolebinding", "deployment-reader-binding", "--role=deployment-reader", "--serviceaccount=" + testCommandNamespace + ":ci-runner", "-n", testCommandNamespace},
+	}
+	for index := range commands {
+		if commands[index].ExpandedText != wantText[index] {
+			t.Fatalf("command %d text=%q want=%q", index, commands[index].ExpandedText, wantText[index])
+		}
+		if !reflect.DeepEqual(commands[index].Argv, wantArgv[index]) {
+			t.Fatalf("command %d argv=%#v want=%#v", index, commands[index].Argv, wantArgv[index])
+		}
+	}
+}
+
+func TestValidateCommandTableAcceptsRBACNamespaceForms(t *testing.T) {
+	valid := []string{
+		"kubectl create role deployment-reader --verb=get,list,watch --resource=deployments.apps --namespace={{namespace}}",
+		"kubectl create role deployment-reader --verb=get,list,watch --resource=deployments.apps -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount={{namespace}}:ci-runner --namespace={{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=pods --namespace={{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=pods,services --namespace={{namespace}}",
+	}
+	for _, raw := range valid {
+		t.Run(raw, func(t *testing.T) {
+			commands, err := validateCommandTable([]string{"command", raw}, testCommandNamespace)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(commands) != 1 {
+				t.Fatalf("commands=%d", len(commands))
+			}
+			if !strings.Contains(commands[0].ExpandedText, testCommandNamespace) || strings.Contains(commands[0].ExpandedText, namespacePlaceholder) {
+				t.Fatalf("unexpected command text: %q", commands[0].ExpandedText)
+			}
+			for _, arg := range commands[0].Argv {
+				if strings.Contains(arg, namespacePlaceholder) {
+					t.Fatalf("argv retained placeholder: %#v", commands[0].Argv)
+				}
+			}
+		})
+	}
+}
+
+func TestValidateCommandTableRejectsInvalidCreateRoleCommands(t *testing.T) {
+	commands := []string{
+		"kubectl create role deployment-reader --resource=deployments.apps -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --verb=list --resource=deployments.apps -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=deployments.apps --resource=pods -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=* --resource=deployments.apps -n {{namespace}}",
+		"kubectl create role deployment-reader --verb= --resource=deployments.apps -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=read --resource=deployments.apps -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get,,list --resource=deployments.apps -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get, --resource=deployments.apps -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get,get --resource=deployments.apps -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=deployments -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=pods/status -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=* -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource= -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=pods,,services -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=pods,pods -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=pods --resource-name=demo -n {{namespace}}",
+		"kubectl create role deployment-reader extra --verb=get --resource=pods -n {{namespace}}",
+		"kubectl create role --verb=get --resource=pods -n {{namespace}}",
+		"kubectl create role Deployment-Reader --verb=get --resource=pods -n {{namespace}}",
+	}
+	for index, raw := range commands {
+		t.Run(raw, func(t *testing.T) {
+			if _, err := validateCommandTable([]string{"command", raw}, testCommandNamespace); err == nil {
+				t.Fatalf("command %d unexpectedly accepted: %q", index, raw)
+			}
+		})
+	}
+}
+
+func TestValidateCommandTableRejectsInvalidCreateRoleBindingCommands(t *testing.T) {
+	commands := []string{
+		"kubectl create rolebinding deployment-reader-binding --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --role=other --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount={{namespace}}:ci-runner --serviceaccount={{namespace}}:other -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount=ci-runner -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount=exam-rbac:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount={{namespace}}: -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount=:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --clusterrole=view --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --user=alice --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --group=devs --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding extra --role=deployment-reader --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding --role=deployment-reader --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding Deployment-Reader-Binding --role=deployment-reader --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=Deployment-Reader --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount={{namespace}}:CI-Runner -n {{namespace}}",
+	}
+	for index, raw := range commands {
+		t.Run(raw, func(t *testing.T) {
+			if _, err := validateCommandTable([]string{"command", raw}, testCommandNamespace); err == nil {
+				t.Fatalf("command %d unexpectedly accepted: %q", index, raw)
+			}
+		})
+	}
+}
+
+func TestValidateCommandTableRejectsRBACPlaceholderViolations(t *testing.T) {
+	commands := []string{
+		"kubectl create deployment demo --image=busybox:1.36 --serviceaccount={{namespace}}:x -n {{namespace}}",
+		"kubectl create deployment demo --image=busybox:1.36 -n {{namespace}} {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=pods --namespace={{namespace}} --namespace {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=pods -n {{namespace}} {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=pods --serviceaccount={{namespace}}:x -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role={{namespace}} --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding {{namespace}} --role=deployment-reader --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount={{namespace}}:{{namespace}} -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount=exam-rbac:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount=ci-runner -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount={{namespace}}:ci-runner -n exam-rbac",
+		"kubectl expose deployment demo --name={{namespace}} --port=8080 -n {{namespace}}",
+		`kubectl patch deployment demo -n {{namespace}} --type=json -p='[{"op":"replace","path":"/spec/replicas","value":3}]' --role={{namespace}}`,
+	}
+	for index, raw := range commands {
+		t.Run(raw, func(t *testing.T) {
+			if _, err := validateCommandTable([]string{"command", raw}, testCommandNamespace); err == nil {
+				t.Fatalf("command %d unexpectedly accepted: %q", index, raw)
+			}
+		})
+	}
+}
+
+func TestValidateCommandTableRejectsEmbeddedNamespacePlaceholders(t *testing.T) {
+	commands := []string{
+		"kubectl create role deployment-reader{{namespace}} --verb=get --resource=pods -n {{namespace}}",
+		"kubectl create role deployment-reader --verb={{namespace}} --resource=pods -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource={{namespace}}.apps -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding{{namespace}} --role=deployment-reader --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=x{{namespace}} --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount={{namespace}}:ci{{namespace}} -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount={{namespace}}:ci-runner --namespace='{{namespace}}'",
+		"kubectl create deployment demo{{namespace}} --image=busybox:1.36 -n {{namespace}}",
+		"kubectl expose deployment demo --name=x{{namespace}} --port=8080 -n {{namespace}}",
+		`kubectl patch deployment demo -n {{namespace}} --type=json -p='[{"op":"replace","path":"/metadata/labels/app","value":"{{namespace}}"}]'`,
+	}
+	for index, raw := range commands {
+		t.Run(raw, func(t *testing.T) {
+			if _, err := validateCommandTable([]string{"command", raw}, testCommandNamespace); err == nil {
+				t.Fatalf("command %d unexpectedly accepted: %q", index, raw)
+			}
+		})
+	}
+}
+
+func TestValidateCommandTableAcceptsRBACNamespaceEqualsForms(t *testing.T) {
+	valid := []struct {
+		raw      string
+		wantText string
+		wantArgv []string
+	}{
+		{
+			raw:      "kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount={{namespace}}:ci-runner -n={{namespace}}",
+			wantText: "kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount=" + testCommandNamespace + ":ci-runner -n=" + testCommandNamespace,
+			wantArgv: []string{"create", "rolebinding", "deployment-reader-binding", "--role=deployment-reader", "--serviceaccount=" + testCommandNamespace + ":ci-runner", "-n=" + testCommandNamespace},
+		},
+		{
+			raw:      "kubectl -n={{namespace}} create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount={{namespace}}:ci-runner",
+			wantText: "kubectl -n=" + testCommandNamespace + " create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount=" + testCommandNamespace + ":ci-runner",
+			wantArgv: []string{"-n=" + testCommandNamespace, "create", "rolebinding", "deployment-reader-binding", "--role=deployment-reader", "--serviceaccount=" + testCommandNamespace + ":ci-runner"},
+		},
+		{
+			raw:      "kubectl create role deployment-reader --verb=get --resource=pods,services -n={{namespace}}",
+			wantText: "kubectl create role deployment-reader --verb=get --resource=pods,services -n=" + testCommandNamespace,
+			wantArgv: []string{"create", "role", "deployment-reader", "--verb=get", "--resource=pods,services", "-n=" + testCommandNamespace},
+		},
+	}
+	for _, tc := range valid {
+		t.Run(tc.raw, func(t *testing.T) {
+			commands, err := validateCommandTable([]string{"command", tc.raw}, testCommandNamespace)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(commands) != 1 {
+				t.Fatalf("commands=%d", len(commands))
+			}
+			if commands[0].ExpandedText != tc.wantText {
+				t.Fatalf("text=%q want=%q", commands[0].ExpandedText, tc.wantText)
+			}
+			if !reflect.DeepEqual(commands[0].Argv, tc.wantArgv) {
+				t.Fatalf("argv=%#v want=%#v", commands[0].Argv, tc.wantArgv)
+			}
+			if strings.Contains(commands[0].ExpandedText, namespacePlaceholder) {
+				t.Fatalf("expanded text retained placeholder: %q", commands[0].ExpandedText)
+			}
+		})
+	}
+}
+
+func TestValidateCommandTableAcceptsCreateRoleCoreResourcesAndStandardVerbs(t *testing.T) {
+	valid := []string{
+		"kubectl create role deployment-reader --verb=get,list,watch --resource=pods,services -n {{namespace}}",
+		"kubectl create role cluster-reader --verb=get,list --resource=namespaces,nodes -n {{namespace}}",
+		// Syntax-only case: kubectl restricts use, bind, escalate, and impersonate
+		// to specific resources at runtime, so this row is not an executable recipe.
+		"kubectl create role all-verbs --verb=get,delete,list,create,update,patch,watch,proxy,deletecollection,use,bind,escalate,impersonate --resource=deployments.apps -n {{namespace}}",
+	}
+	for _, raw := range valid {
+		t.Run(raw, func(t *testing.T) {
+			commands, err := validateCommandTable([]string{"command", raw}, testCommandNamespace)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(commands) != 1 {
+				t.Fatalf("commands=%d", len(commands))
+			}
+			if !strings.Contains(commands[0].ExpandedText, testCommandNamespace) || strings.Contains(commands[0].ExpandedText, namespacePlaceholder) {
+				t.Fatalf("unexpected command text: %q", commands[0].ExpandedText)
+			}
+			for _, arg := range commands[0].Argv {
+				if strings.Contains(arg, namespacePlaceholder) {
+					t.Fatalf("argv retained placeholder: %#v", commands[0].Argv)
+				}
+			}
+		})
+	}
+}
+
+func TestValidateCommandTableRejectsInvalidPolicyRuleResourceSyntax(t *testing.T) {
+	commands := []string{
+		"kubectl create role deployment-reader --verb=get --resource=deployments.apps/v1 -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=Deployments.apps -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=deployments..apps -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=deployments.apps, -n {{namespace}}",
+		"kubectl create role deployment-reader --verb=get --resource=deployments.apps. -n {{namespace}}",
+	}
+	for index, raw := range commands {
+		t.Run(raw, func(t *testing.T) {
+			if _, err := validateCommandTable([]string{"command", raw}, testCommandNamespace); err == nil {
+				t.Fatalf("command %d unexpectedly accepted: %q", index, raw)
+			}
+		})
+	}
+}
+
+func TestValidateCommandTablePreservesExistingFamilyValidation(t *testing.T) {
+	commands := []string{
+		"kubectl patch deployment demo -n {{namespace}} --type=json -p='[{\"op\":\"replace\",\"path\":\"spec/replicas\",\"value\":3}]'",
+		"kubectl patch deployment demo -n {{namespace}} --type=json -p='[{\"op\":\"replace\",\"path\":\"/spec/unknown\",\"value\":3}]'",
+		"kubectl patch deployment demo --verb=get -n {{namespace}} --type=json -p='[{\"op\":\"replace\",\"path\":\"/spec/replicas\",\"value\":3}]'",
+		"kubectl expose deployment demo --verb=get --port=8080 -n {{namespace}}",
+	}
+	for index, raw := range commands {
+		t.Run(raw, func(t *testing.T) {
+			if _, err := validateCommandTable([]string{"command", raw}, testCommandNamespace); err == nil {
+				t.Fatalf("command %d unexpectedly accepted: %q", index, raw)
+			}
+		})
+	}
+}
+
+func TestValidateCommandTableAcceptsMixedBasicWorkloadAndRBACRows(t *testing.T) {
+	rows := append(syntheticCommandRows(),
+		"kubectl create role deployment-reader --verb=get,list,watch --resource=deployments.apps -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+	)
+	commands, err := validateCommandTable(rows, testCommandNamespace)
+	if err != nil {
+		t.Fatalf("validateCommandTable: %v", err)
+	}
+	if len(commands) != 5 {
+		t.Fatalf("commands=%d", len(commands))
+	}
+	wantArgv := [][]string{
+		{"create", "deployment", "demo", "--image=busybox:1.36", "--replicas=2", "--port=8080", "-n", testCommandNamespace},
+		{"patch", "deployment", "demo", "-n", testCommandNamespace, "--type=json", `-p=[{"op":"replace","path":"/spec/template/spec/containers/0/name","value":"demo"}]`},
+		{"expose", "deployment", "demo", "--name=demo", "--port=8080", "--target-port=8080", "-n", testCommandNamespace},
+		{"create", "role", "deployment-reader", "--verb=get,list,watch", "--resource=deployments.apps", "-n", testCommandNamespace},
+		{"create", "rolebinding", "deployment-reader-binding", "--role=deployment-reader", "--serviceaccount=" + testCommandNamespace + ":ci-runner", "-n", testCommandNamespace},
+	}
+	for index := range commands {
+		if !reflect.DeepEqual(commands[index].Argv, wantArgv[index]) {
+			t.Fatalf("command %d argv=%#v want=%#v", index, commands[index].Argv, wantArgv[index])
+		}
+		if strings.Contains(commands[index].ExpandedText, namespacePlaceholder) {
+			t.Fatalf("command %d text retained placeholder: %q", index, commands[index].ExpandedText)
+		}
+	}
+}

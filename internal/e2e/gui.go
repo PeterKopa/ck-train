@@ -625,8 +625,8 @@ func (g *guiChannel) operationContext(parent context.Context, timeout time.Durat
 	}
 }
 
-func allowedCommandOutputLines(commands []command) []string {
-	lines := make([]string, 0, len(commands)*2)
+func allowedCommandOutputLines(commands []command) (allowed, trusted []string) {
+	allowed = make([]string, 0, len(commands)*2)
 	for _, cmd := range commands {
 		positionals, flags := parseCommandArgv(cmd.Argv)
 		if len(positionals) < 3 {
@@ -635,11 +635,11 @@ func allowedCommandOutputLines(commands []command) []string {
 		switch positionals[0] + " " + positionals[1] {
 		case "create deployment":
 			if safeIdentifier(positionals[2]) == positionals[2] {
-				lines = append(lines, "deployment.apps/"+positionals[2]+" created")
+				allowed = append(allowed, "deployment.apps/"+positionals[2]+" created")
 			}
 		case "patch deployment":
 			if safeIdentifier(positionals[2]) == positionals[2] {
-				lines = append(lines, "deployment.apps/"+positionals[2]+" patched")
+				allowed = append(allowed, "deployment.apps/"+positionals[2]+" patched")
 			}
 		case "expose deployment":
 			name := flags["name"]
@@ -647,11 +647,19 @@ func allowedCommandOutputLines(commands []command) []string {
 				name = positionals[2]
 			}
 			if safeIdentifier(name) == name {
-				lines = append(lines, "service/"+name+" exposed")
+				allowed = append(allowed, "service/"+name+" exposed")
+			}
+		case "create role":
+			if safeIdentifier(positionals[2]) == positionals[2] && validateDNSSubdomain(positionals[2], "role name") == nil {
+				trusted = append(trusted, "role.rbac.authorization.k8s.io/"+positionals[2]+" created")
+			}
+		case "create rolebinding":
+			if safeIdentifier(positionals[2]) == positionals[2] && validateDNSSubdomain(positionals[2], "rolebinding name") == nil {
+				trusted = append(trusted, "rolebinding.rbac.authorization.k8s.io/"+positionals[2]+" created")
 			}
 		}
 	}
-	return lines
+	return allowed, trusted
 }
 
 func parseCommandArgv(argv []string) ([]string, map[string]string) {
@@ -779,11 +787,32 @@ func buildMediaGuard(expectedURL string, env channelEnv) *mediaGuard {
 		if check.Type == "deployment_available" && check.MinAvailable > 0 {
 			patterns = append(patterns, regexp.MustCompile(fmt.Sprintf(`^verfuegbare Replikate: [0-9]+, erwartet mindestens %d$`, check.MinAvailable)))
 		}
+		if check.Type == "rbac_can_i" && check.Subject != nil &&
+			check.Subject.Kind == "ServiceAccount" &&
+			check.Resource.APIVersion == apiVersionAppsV1 &&
+			check.Resource.Kind == kindDeployment &&
+			check.Subject.Namespace != "" && check.Subject.Name != "" &&
+			check.Verb != "" && check.Resource.Namespace != "" {
+			target := regexp.QuoteMeta("deployments.apps")
+			if strings.TrimSpace(check.Resource.Name) != "" {
+				target += "/" + regexp.QuoteMeta(check.Resource.Name)
+			}
+			patterns = append(patterns, regexp.MustCompile(fmt.Sprintf(
+				`^ServiceAccount %s/%s darf %s nicht auf %s in Namespace %s$`,
+				regexp.QuoteMeta(check.Subject.Namespace),
+				regexp.QuoteMeta(check.Subject.Name),
+				regexp.QuoteMeta(check.Verb),
+				target,
+				regexp.QuoteMeta(check.Resource.Namespace),
+			)))
+		}
 	}
 	for _, cmd := range env.Commands {
 		allowed = append(allowed, cmd.ExpandedText)
 	}
-	allowed = append(allowed, allowedCommandOutputLines(env.Commands)...)
+	allowedCommandLines, trustedCommandLines := allowedCommandOutputLines(env.Commands)
+	allowed = append(allowed, allowedCommandLines...)
+	trusted = append(trusted, trustedCommandLines...)
 	guard := newMediaGuard(expectedURL, allowed, patterns)
 	for _, line := range trusted {
 		guard.AllowTrustedLine(line)
