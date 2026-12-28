@@ -245,7 +245,7 @@ func TestValidateJSONPatchRejectsUnsupportedShapes(t *testing.T) {
 	}
 	for _, patch := range patches {
 		t.Run(patch, func(t *testing.T) {
-			if err := validateJSONPatch(patch, testCommandNamespace); err == nil {
+			if err := validateJSONPatch(patch, testCommandNamespace, "deployment"); err == nil {
 				t.Fatalf("patch unexpectedly accepted: %s", patch)
 			}
 		})
@@ -270,7 +270,7 @@ func TestValidateJSONPatchAcceptsSupportedShapes(t *testing.T) {
 	}
 	for _, patch := range patches {
 		t.Run(patch, func(t *testing.T) {
-			if err := validateJSONPatch(patch, testCommandNamespace); err != nil {
+			if err := validateJSONPatch(patch, testCommandNamespace, "deployment"); err != nil {
 				t.Fatalf("patch rejected: %v", err)
 			}
 		})
@@ -629,4 +629,205 @@ func TestValidateCommandTableAcceptsMixedBasicWorkloadAndRBACRows(t *testing.T) 
 			t.Fatalf("command %d text retained placeholder: %q", index, commands[index].ExpandedText)
 		}
 	}
+}
+
+func TestValidateCommandTableAcceptsPatchService(t *testing.T) {
+	const recipe = `kubectl patch service web -n {{namespace}} --type=json -p='[{"op":"replace","path":"/spec/selector/app","value":"web"}]'`
+	cases := []struct {
+		name     string
+		raw      string
+		wantText string
+		wantArgv []string
+	}{
+		{
+			name:     "exact recipe",
+			raw:      recipe,
+			wantText: "kubectl patch service web -n " + testCommandNamespace + ` --type=json -p='[{"op":"replace","path":"/spec/selector/app","value":"web"}]'`,
+			wantArgv: []string{"patch", "service", "web", "-n", testCommandNamespace, "--type=json", `-p=[{"op":"replace","path":"/spec/selector/app","value":"web"}]`},
+		},
+		{
+			name:     "long patch flag",
+			raw:      `kubectl patch service web -n {{namespace}} --type=json --patch='[{"op":"replace","path":"/spec/selector/app","value":"web"}]'`,
+			wantText: "kubectl patch service web -n " + testCommandNamespace + ` --type=json --patch='[{"op":"replace","path":"/spec/selector/app","value":"web"}]'`,
+			wantArgv: []string{"patch", "service", "web", "-n", testCommandNamespace, "--type=json", `--patch=[{"op":"replace","path":"/spec/selector/app","value":"web"}]`},
+		},
+		{
+			name:     "separate patch value and equals namespace flag",
+			raw:      `kubectl patch service web -n={{namespace}} --type json --patch '[{"op":"replace","path":"/spec/selector/app","value":"web"}]'`,
+			wantText: `kubectl patch service web -n=` + testCommandNamespace + ` --type json --patch '[{"op":"replace","path":"/spec/selector/app","value":"web"}]'`,
+			wantArgv: []string{"patch", "service", "web", "-n=" + testCommandNamespace, "--type", "json", "--patch", `[{"op":"replace","path":"/spec/selector/app","value":"web"}]`},
+		},
+		{
+			name:     "qualified selector key with escaped slash",
+			raw:      `kubectl patch service web -n {{namespace}} --type=json -p='[{"op":"replace","path":"/spec/selector/app.kubernetes.io~1name","value":"web"}]'`,
+			wantText: "kubectl patch service web -n " + testCommandNamespace + ` --type=json -p='[{"op":"replace","path":"/spec/selector/app.kubernetes.io~1name","value":"web"}]'`,
+			wantArgv: []string{"patch", "service", "web", "-n", testCommandNamespace, "--type=json", `-p=[{"op":"replace","path":"/spec/selector/app.kubernetes.io~1name","value":"web"}]`},
+		},
+		{
+			name:     "service name at DNS1035 length limit",
+			raw:      `kubectl patch service ` + strings.Repeat("a", 63) + ` -n {{namespace}} --type=json -p='[{"op":"replace","path":"/spec/selector/app","value":"web"}]'`,
+			wantText: `kubectl patch service ` + strings.Repeat("a", 63) + ` -n ` + testCommandNamespace + ` --type=json -p='[{"op":"replace","path":"/spec/selector/app","value":"web"}]'`,
+			wantArgv: []string{"patch", "service", strings.Repeat("a", 63), "-n", testCommandNamespace, "--type=json", `-p=[{"op":"replace","path":"/spec/selector/app","value":"web"}]`},
+		},
+		{
+			name:     "multiple replace operations",
+			raw:      `kubectl patch service web -n {{namespace}} --type=json -p='[{"op":"replace","path":"/spec/selector/app","value":"web"},{"op":"replace","path":"/spec/selector/app.kubernetes.io~1name","value":"web"}]'`,
+			wantText: "kubectl patch service web -n " + testCommandNamespace + ` --type=json -p='[{"op":"replace","path":"/spec/selector/app","value":"web"},{"op":"replace","path":"/spec/selector/app.kubernetes.io~1name","value":"web"}]'`,
+			wantArgv: []string{"patch", "service", "web", "-n", testCommandNamespace, "--type=json", `-p=[{"op":"replace","path":"/spec/selector/app","value":"web"},{"op":"replace","path":"/spec/selector/app.kubernetes.io~1name","value":"web"}]`},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			commands, err := validateCommandTable([]string{"command", tc.raw}, testCommandNamespace)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(commands) != 1 {
+				t.Fatalf("commands=%d", len(commands))
+			}
+			if commands[0].ExpandedText != tc.wantText {
+				t.Fatalf("text=%q want=%q", commands[0].ExpandedText, tc.wantText)
+			}
+			if !reflect.DeepEqual(commands[0].Argv, tc.wantArgv) {
+				t.Fatalf("argv=%#v want=%#v", commands[0].Argv, tc.wantArgv)
+			}
+			if strings.Contains(commands[0].ExpandedText, namespacePlaceholder) {
+				t.Fatalf("expanded text retained placeholder: %q", commands[0].ExpandedText)
+			}
+			for _, arg := range commands[0].Argv {
+				if strings.Contains(arg, "'") {
+					t.Fatalf("argv retained shell quote: %q", arg)
+				}
+				if strings.Contains(arg, namespacePlaceholder) {
+					t.Fatalf("argv retained placeholder: %#v", commands[0].Argv)
+				}
+			}
+		})
+	}
+}
+
+func TestValidateCommandTableRejectsInvalidPatchService(t *testing.T) {
+	quotedPatch := func(ops string) string {
+		return `-p='` + ops + `'`
+	}
+	const validOps = `[{"op":"replace","path":"/spec/selector/app","value":"web"}]`
+	commandFor := func(service, flags string) string {
+		return "kubectl patch service " + service + " -n {{namespace}} --type=json " + flags
+	}
+
+	cases := map[string]string{
+		// DNS-1035 Service name boundaries.
+		"dotted service name":          commandFor("web.api", quotedPatch(validOps)),
+		"digit-leading service name":   commandFor("1web", quotedPatch(validOps)),
+		"uppercase service name":       commandFor("Web", quotedPatch(validOps)),
+		"underscore service name":      commandFor("web_app", quotedPatch(validOps)),
+		"trailing hyphen service name": commandFor("web-", quotedPatch(validOps)),
+		"overlength service name":      commandFor(strings.Repeat("a", 64), quotedPatch(validOps)),
+		"missing service name":         "kubectl patch service -n {{namespace}} --type=json " + quotedPatch(validOps),
+		"empty quoted service name":    commandFor("''", quotedPatch(validOps)),
+
+		// Namespace, patch flags, and file inputs.
+		"missing namespace":     `kubectl patch service web --type=json ` + quotedPatch(validOps),
+		"duplicate namespace":   `kubectl patch service web -n {{namespace}} --namespace {{namespace}} --type=json ` + quotedPatch(validOps),
+		"literal namespace":     `kubectl patch service web -n other --type=json ` + quotedPatch(validOps),
+		"missing patch flag":    "kubectl patch service web -n {{namespace}} --type=json",
+		"duplicate patch flag":  commandFor("web", quotedPatch(validOps)+" --patch='"+validOps+"'"),
+		"missing type flag":     "kubectl patch service web -n {{namespace}} " + quotedPatch(validOps),
+		"duplicate type flag":   "kubectl patch service web -n {{namespace}} --type=json --type=json " + quotedPatch(validOps),
+		"wrong type merge":      `kubectl patch service web -n {{namespace}} --type=merge ` + quotedPatch(validOps),
+		"wrong type strategic":  `kubectl patch service web -n {{namespace}} --type=strategic ` + quotedPatch(validOps),
+		"extra flag":            commandFor("web", "--dry-run=client "+quotedPatch(validOps)),
+		"file input short flag": "kubectl patch service web -n {{namespace}} --type=json -f patch.json",
+		"file input long flag":  "kubectl patch service web -n {{namespace}} --type=json --filename=patch.json",
+		"extra positional":      commandFor("web extra", quotedPatch(validOps)),
+
+		// Malformed JSON payloads.
+		"not json":            commandFor("web", quotedPatch("not json")),
+		"object payload":      commandFor("web", quotedPatch(`{}`)),
+		"empty array payload": commandFor("web", quotedPatch(`[]`)),
+		"trailing payload":    commandFor("web", quotedPatch(validOps+" trailing")),
+		"duplicate op member": commandFor("web", quotedPatch(`[{"op":"replace","op":"replace","path":"/spec/selector/app","value":"web"}]`)),
+		"unsupported member":  commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/app","value":"web","extra":1}]`)),
+
+		// Label key and JSON pointer validation.
+		"invalid qualified key prefix":      commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/bad_prefix~1app","value":"web"}]`)),
+		"invalid leading hyphen key prefix": commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/-bad.example.com~1app","value":"web"}]`)),
+		"missing label name after slash":    commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/app.kubernetes.io~1","value":"web"}]`)),
+		"overlength label name component":   commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/app.kubernetes.io~1`+strings.Repeat("a", 64)+`","value":"web"}]`)),
+		"invalid pointer escape":            commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/app.kubernetes.io~2name","value":"web"}]`)),
+		"dangling pointer escape":           commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/app.kubernetes.io~","value":"web"}]`)),
+
+		// Non-string and invalid label values.
+		"numeric value":              commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/app","value":3}]`)),
+		"boolean value":              commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/app","value":true}]`)),
+		"null value":                 commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/app","value":null}]`)),
+		"object value":               commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/app","value":{"app":"web"}}]`)),
+		"array value":                commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/app","value":["web"]}]`)),
+		"empty label value":          commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/app","value":""}]`)),
+		"invalid label value":        commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/app","value":"BAD VALUE"}]`)),
+		"fixture namespace in value": commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/app","value":"`+testCommandNamespace+`"}]`)),
+
+		// Forbidden paths for Services.
+		"whole selector map":        commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector","value":{"app":"web"}}]`)),
+		"port write":                commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/ports/0/port","value":80}]`)),
+		"metadata labels write":     commandFor("web", quotedPatch(`[{"op":"replace","path":"/metadata/labels/app","value":"web"}]`)),
+		"metadata name write":       commandFor("web", quotedPatch(`[{"op":"replace","path":"/metadata/name","value":"web"}]`)),
+		"non pointer selector path": commandFor("web", quotedPatch(`[{"op":"replace","path":"spec/selector/app","value":"web"}]`)),
+		"unknown service path":      commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/unknown","value":"web"}]`)),
+
+		// Non-replace operations.
+		"add operation":    commandFor("web", quotedPatch(`[{"op":"add","path":"/spec/selector/app","value":"web"}]`)),
+		"remove operation": commandFor("web", quotedPatch(`[{"op":"remove","path":"/spec/selector/app"}]`)),
+	}
+	for name, raw := range cases {
+		t.Run(name, func(t *testing.T) {
+			commands, err := validateCommandTable([]string{"command", raw}, testCommandNamespace)
+			if err == nil || commands != nil {
+				t.Fatalf("command unexpectedly accepted: commands=%#v err=%v", commands, err)
+			}
+		})
+	}
+
+	t.Run("valid first operation with forbidden later operation returns no command", func(t *testing.T) {
+		raw := commandFor("web", quotedPatch(`[{"op":"replace","path":"/spec/selector/app","value":"web"},{"op":"replace","path":"/spec/template/spec/containers/0/name","value":"web"}]`))
+		commands, err := validateCommandTable([]string{"command", raw}, testCommandNamespace)
+		if err == nil || commands != nil {
+			t.Fatalf("command with forbidden later operation accepted: commands=%#v err=%v", commands, err)
+		}
+	})
+
+	t.Run("path isolation in both directions", func(t *testing.T) {
+		for _, raw := range []string{
+			`kubectl patch deployment demo -n {{namespace}} --type=json -p='[{"op":"replace","path":"/spec/replicas","value":3}]'`,
+			`kubectl patch deployment demo -n {{namespace}} --type=json -p='[{"op":"replace","path":"/spec/template/spec/containers/0/name","value":"demo"}]'`,
+			`kubectl patch deployment demo -n {{namespace}} --type=json -p='[{"op":"add","path":"/metadata/labels/app","value":"web"}]'`,
+		} {
+			commands, err := validateCommandTable([]string{"command", raw}, testCommandNamespace)
+			if err != nil || len(commands) != 1 {
+				t.Fatalf("deployment command rejected: commands=%#v err=%v", commands, err)
+			}
+		}
+		for _, path := range []string{
+			"/spec/selector/app",
+			"/spec/selector/app.kubernetes.io~1name",
+		} {
+			raw := `kubectl patch deployment demo -n {{namespace}} --type=json -p='[{"op":"replace","path":"` + path + `","value":"web"}]'`
+			commands, err := validateCommandTable([]string{"command", raw}, testCommandNamespace)
+			if err == nil || commands != nil {
+				t.Fatalf("deployment accepted Service path %q: commands=%#v err=%v", path, commands, err)
+			}
+		}
+		for _, path := range []string{
+			"/spec/template/spec/containers/0/name",
+			"/spec/template/metadata/labels/app",
+			"/spec/replicas",
+			"/spec/selector/matchLabels/app",
+		} {
+			raw := commandFor("web", quotedPatch(`[{"op":"replace","path":"`+path+`","value":"web"}]`))
+			commands, err := validateCommandTable([]string{"command", raw}, testCommandNamespace)
+			if err == nil || commands != nil {
+				t.Fatalf("service accepted Deployment path %q: commands=%#v err=%v", path, commands, err)
+			}
+		}
+	})
 }

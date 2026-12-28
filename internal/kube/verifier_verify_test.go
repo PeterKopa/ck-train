@@ -128,6 +128,112 @@ func TestVerifyBasicWorkload(t *testing.T) {
 	}
 }
 
+func TestShippedBrokenServiceSelectorRejectsExtraSelector(t *testing.T) {
+	t.Parallel()
+	registry, err := challenges.LoadDir("../../challenges/broken-service-selector")
+	if err != nil {
+		t.Fatal(err)
+	}
+	challenge, ok := registry.Get("broken-service-selector")
+	if !ok {
+		t.Fatal("broken-service-selector challenge missing")
+	}
+	checks := challenge.Spec.Checks
+	wantIDs := []string{
+		"deployment-exists", "service-exists", "deployment-label",
+		"service-port", "service-selector", "service-selector-exact",
+	}
+	wantTypes := []string{
+		"resource_exists", "resource_exists", "field_equals",
+		"service_port", "service_selector_matches", "field_equals",
+	}
+	if len(checks) != len(wantIDs) {
+		t.Fatalf("checks=%d want %d", len(checks), len(wantIDs))
+	}
+	for i, check := range checks {
+		if check.ID != wantIDs[i] || check.Type != wantTypes[i] {
+			t.Fatalf("checks[%d] = %q/%q, want %q/%q", i, check.ID, check.Type, wantIDs[i], wantTypes[i])
+		}
+	}
+
+	for _, tc := range []struct {
+		name       string
+		selector   map[string]any
+		wantPassed []bool
+		wantDetail map[int]string
+		solved     bool
+	}{
+		{
+			name:       "broken selector",
+			selector:   map[string]any{"app": "web-typo"},
+			wantPassed: []bool{true, true, true, true, false, false},
+			wantDetail: map[int]string{
+				4: `spec.selector["app"]: erwartet "web", gefunden "web-typo"`,
+				5: "erwartet map[app:web], gefunden map[app:web-typo]",
+			},
+			solved: false,
+		},
+		{
+			name:       "extra selector key",
+			selector:   map[string]any{"app": "web", "tier": "frontend"},
+			wantPassed: []bool{true, true, true, true, true, false},
+			wantDetail: map[int]string{
+				5: "erwartet map[app:web], gefunden map[app:web tier:frontend]",
+			},
+			solved: false,
+		},
+		{
+			name:       "exact selector",
+			selector:   map[string]any{"app": "web"},
+			wantPassed: []bool{true, true, true, true, true, true},
+			wantDetail: map[int]string{},
+			solved:     true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deployment := deploymentFixture("nginx:1.27")
+			deployment.SetNamespace("exam-selector")
+			deploymentSpec := deployment.Object["spec"].(map[string]any)
+			deploymentSpec["replicas"] = int64(1)
+			deployment.Object["status"].(map[string]any)["availableReplicas"] = int64(1)
+
+			service := serviceFixture()
+			service.SetNamespace("exam-selector")
+			service.Object["spec"].(map[string]any)["selector"] = tc.selector
+
+			v, _ := newFakeVerifier(deployment, service)
+			results, err := v.Verify(t.Context(), checks)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(results) != len(checks) {
+				t.Fatalf("got %d results for %d checks", len(results), len(checks))
+			}
+			for i, check := range checks {
+				want := Result{
+					ID:      check.ID,
+					Type:    check.Type,
+					Message: check.Message,
+					Passed:  tc.wantPassed[i],
+					Detail:  tc.wantDetail[i],
+				}
+				if results[i] != want {
+					t.Errorf("result %d (%s): got %+v, want %+v", i, check.ID, results[i], want)
+				}
+			}
+			solved := true
+			for _, result := range results {
+				if !result.Passed {
+					solved = false
+				}
+			}
+			if solved != tc.solved {
+				t.Errorf("solved = %v, want %v", solved, tc.solved)
+			}
+		})
+	}
+}
+
 func TestVerifyMismatches(t *testing.T) {
 	t.Parallel()
 	deployment := challenges.ResourceRef{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "exam-basic", Name: "web"}

@@ -304,6 +304,300 @@ func TestPlanFixtureRemapsShippedBrokenDeployment(t *testing.T) {
 	}
 }
 
+func TestPlanFixtureRemapsShippedBrokenServiceSelector(t *testing.T) {
+	const (
+		id           = "broken-service-selector"
+		oldNamespace = "exam-selector"
+		newNamespace = "ck-train-e2e-abc-broken-service-selector"
+	)
+	challengesRoot := copyShippedChallenge(t, id)
+	sourceDir := filepath.Join(challengesRoot, id)
+	before := snapshotTree(t, sourceDir)
+
+	plan, err := planFixture(fixtureOptions{
+		ChallengesDir: challengesRoot,
+		ChallengeID:   id,
+		Namespace:     newNamespace,
+	})
+	if err != nil {
+		t.Fatalf("planFixture: %v", err)
+	}
+	wantRewrites := []string{
+		"challenge.yaml",
+		"setup/namespace.yaml",
+		"setup/deployment.yaml",
+		"setup/service.yaml",
+		"solution/solution.yaml",
+	}
+	if len(plan.rewrites) != len(wantRewrites) {
+		t.Fatalf("rewrites=%v want %v", mapKeys(plan.rewrites), wantRewrites)
+	}
+	for _, rel := range wantRewrites {
+		if _, ok := plan.rewrites[rel]; !ok {
+			t.Fatalf("missing rewrite %q in %v", rel, mapKeys(plan.rewrites))
+		}
+	}
+
+	prepared, err := plan.materialize(filepath.Join(t.TempDir(), "challenges"))
+	if err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
+	if prepared.Namespace != newNamespace {
+		t.Fatalf("namespace=%q", prepared.Namespace)
+	}
+	if prepared.Challenge.Metadata.ID != id {
+		t.Fatalf("id=%q", prepared.Challenge.Metadata.ID)
+	}
+	if prepared.NamespaceObject.GetName() != newNamespace || prepared.NamespaceObject.GetKind() != "Namespace" {
+		t.Fatalf("namespace object=%+v", prepared.NamespaceObject.Object)
+	}
+	wantChecks := []struct {
+		id, typ, apiVersion, kind, name, field, value string
+		labels                                        map[string]string
+		port, targetPort                              int32
+		valueMap                                      map[string]any
+	}{
+		{id: "deployment-exists", typ: "resource_exists", apiVersion: "apps/v1", kind: "Deployment", name: "web"},
+		{id: "service-exists", typ: "resource_exists", apiVersion: "v1", kind: "Service", name: "web"},
+		{id: "deployment-label", typ: "field_equals", apiVersion: "apps/v1", kind: "Deployment", name: "web", field: "spec.template.metadata.labels.app", value: "web"},
+		{id: "service-port", typ: "service_port", apiVersion: "v1", kind: "Service", name: "web", port: 80, targetPort: 80},
+		{id: "service-selector", typ: "service_selector_matches", apiVersion: "v1", kind: "Service", name: "web", labels: map[string]string{"app": "web"}},
+		{id: "service-selector-exact", typ: "field_equals", apiVersion: "v1", kind: "Service", name: "web", field: "spec.selector", valueMap: map[string]any{"app": "web"}},
+	}
+	if len(prepared.Challenge.Spec.Checks) != len(wantChecks) {
+		t.Fatalf("checks=%d want %d", len(prepared.Challenge.Spec.Checks), len(wantChecks))
+	}
+	for i, want := range wantChecks {
+		got := prepared.Challenge.Spec.Checks[i]
+		if got.ID != want.id || got.Type != want.typ ||
+			got.Resource.APIVersion != want.apiVersion || got.Resource.Kind != want.kind ||
+			got.Resource.Namespace != newNamespace || got.Resource.Name != want.name ||
+			got.Field != want.field || got.Port != want.port || got.TargetPort != want.targetPort ||
+			!reflect.DeepEqual(got.Labels, want.labels) {
+			t.Errorf("spec.checks[%d] = %+v, want %+v", i, got, want)
+		}
+		if want.value != "" && fmt.Sprint(got.Value) != want.value {
+			t.Errorf("spec.checks[%d].value = %v, want %q", i, got.Value, want.value)
+		}
+		if want.valueMap != nil && !reflect.DeepEqual(got.Value, want.valueMap) {
+			t.Errorf("spec.checks[%d].value = %#v, want %#v", i, got.Value, want.valueMap)
+		}
+	}
+
+	registry, err := challenges.LoadDir(challengesRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, ok := registry.Get(id)
+	if !ok {
+		t.Fatal("missing shipped challenge")
+	}
+	c := prepared.Challenge
+	remap := func(field, before, after string) bool {
+		t.Helper()
+		want := strings.ReplaceAll(before, oldNamespace, newNamespace)
+		if after != want || strings.Contains(after, oldNamespace) {
+			t.Errorf("%s = %q, want %q", field, after, want)
+		}
+		return strings.Contains(before, oldNamespace) && strings.Contains(after, newNamespace)
+	}
+	summaryRemapped, instructionsRemapped := false, false
+	hintsRemapped, checksRemapped := false, false
+	for _, locale := range []string{"de", "en"} {
+		remap("metadata.titleI18n."+locale, source.Metadata.TitleI18n[locale], c.Metadata.TitleI18n[locale])
+		summaryRemapped = remap("spec.summaryI18n."+locale, source.Spec.SummaryI18n[locale], c.Spec.SummaryI18n[locale]) || summaryRemapped
+		remap("spec.solution.explanationI18n."+locale, source.Spec.Solution.ExplanationI18n[locale], c.Spec.Solution.ExplanationI18n[locale])
+		steps := strings.Join(source.Spec.InstructionsI18n[locale], "\n")
+		instructionsRemapped = remap("spec.instructionsI18n."+locale, steps, strings.Join(c.Spec.InstructionsI18n[locale], "\n")) || instructionsRemapped
+	}
+	for i, hint := range source.Spec.Hints {
+		for _, locale := range []string{"de", "en"} {
+			remap(fmt.Sprintf("spec.hints[%d].titleI18n.%s", i, locale), hint.TitleI18n[locale], c.Spec.Hints[i].TitleI18n[locale])
+			hintsRemapped = remap(fmt.Sprintf("spec.hints[%d].textI18n.%s", i, locale), hint.TextI18n[locale], c.Spec.Hints[i].TextI18n[locale]) || hintsRemapped
+		}
+	}
+	for i, check := range source.Spec.Checks {
+		for _, locale := range []string{"de", "en"} {
+			checksRemapped = remap(fmt.Sprintf("spec.checks[%d].messageI18n.%s", i, locale), check.MessageI18n[locale], c.Spec.Checks[i].MessageI18n[locale]) || checksRemapped
+		}
+	}
+	for field, remapped := range map[string]bool{
+		"summary": summaryRemapped, "instructions": instructionsRemapped,
+		"hints": hintsRemapped, "checks": checksRemapped,
+	} {
+		if !remapped {
+			t.Errorf("%s text was not remapped from %q to %q", field, oldNamespace, newNamespace)
+		}
+	}
+
+	materializedDir := filepath.Join(prepared.Root, id)
+	for _, rel := range wantRewrites[1:] {
+		content := readFileString(t, filepath.Join(materializedDir, filepath.FromSlash(rel)))
+		if strings.Contains(content, oldNamespace) || !strings.Contains(content, newNamespace) {
+			t.Errorf("materialized %s namespace remapping incomplete:\n%s", rel, content)
+		}
+	}
+	manifestOf := func(rel string) *yaml.Node {
+		t.Helper()
+		docs := decodeYAMLDocumentsForTest(t, []byte(readFileString(t, filepath.Join(materializedDir, filepath.FromSlash(rel)))))
+		if len(docs) != 1 {
+			t.Fatalf("%s documents=%d want 1", rel, len(docs))
+		}
+		return docs[0].Content[0]
+	}
+	assertIdentity := func(rel, apiVersion, kind, name string, withNamespace bool) *yaml.Node {
+		t.Helper()
+		root := manifestOf(rel)
+		if got, err := scalarStringField(root, "apiVersion"); err != nil || got != apiVersion {
+			t.Errorf("%s apiVersion = %q (err=%v), want %q", rel, got, err, apiVersion)
+		}
+		if got, err := scalarStringField(root, "kind"); err != nil || got != kind {
+			t.Errorf("%s kind = %q (err=%v), want %q", rel, got, err, kind)
+		}
+		if got, err := scalarStringField(root, "metadata", "name"); err != nil || got != name {
+			t.Errorf("%s metadata.name = %q (err=%v), want %q", rel, got, err, name)
+		}
+		if withNamespace {
+			if got, err := scalarStringField(root, "metadata", "namespace"); err != nil || got != newNamespace {
+				t.Errorf("%s metadata.namespace = %q (err=%v), want %q", rel, got, err, newNamespace)
+			}
+		}
+		return root
+	}
+	assertIdentity("setup/namespace.yaml", "v1", "Namespace", newNamespace, false)
+	deploymentRoot := assertIdentity("setup/deployment.yaml", "apps/v1", "Deployment", "web", true)
+	for _, path := range [][]string{
+		{"spec", "selector", "matchLabels", "app"},
+		{"spec", "template", "metadata", "labels", "app"},
+	} {
+		if got, err := scalarStringField(deploymentRoot, path...); err != nil || got != "web" {
+			t.Errorf("setup/deployment.yaml %v = %q (err=%v), want web", path, got, err)
+		}
+	}
+	rawScalarField := func(node *yaml.Node, path ...string) (string, error) {
+		t.Helper()
+		current := node
+		label := "root"
+		for _, key := range path {
+			entries, err := mappingEntries(current, label)
+			if err != nil {
+				return "", err
+			}
+			next, ok := entries[key]
+			if !ok {
+				return "", fmt.Errorf("%s.%s is required", label, key)
+			}
+			current = next
+			label = label + "." + key
+		}
+		if current == nil || current.Kind != yaml.ScalarNode {
+			return "", fmt.Errorf("%s must be a scalar", label)
+		}
+		return current.Value, nil
+	}
+	if got, err := rawScalarField(deploymentRoot, "spec", "replicas"); err != nil || got != "1" {
+		t.Errorf("setup/deployment.yaml spec.replicas = %q (err=%v), want 1", got, err)
+	}
+	spec, err := mappingField(deploymentRoot, "setup/deployment.yaml", "spec")
+	if err != nil {
+		t.Fatal(err)
+	}
+	template, err := mappingField(spec, "setup/deployment.yaml.spec", "template")
+	if err != nil {
+		t.Fatal(err)
+	}
+	templateSpec, err := mappingField(template, "setup/deployment.yaml.spec.template", "spec")
+	if err != nil {
+		t.Fatal(err)
+	}
+	containers, err := mappingField(templateSpec, "setup/deployment.yaml.spec.template.spec", "containers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(containers.Content) != 1 {
+		t.Fatalf("containers=%d want 1", len(containers.Content))
+	}
+	if got, err := scalarStringField(containers.Content[0], "name"); err != nil || got != "web" {
+		t.Errorf("container name = %q (err=%v), want web", got, err)
+	}
+	if got, err := scalarStringField(containers.Content[0], "image"); err != nil || got != "nginx:1.27" {
+		t.Errorf("container image = %q (err=%v), want nginx:1.27", got, err)
+	}
+	containerPorts, err := mappingField(containers.Content[0], "containers[0]", "ports")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(containerPorts.Content) != 1 {
+		t.Fatalf("container ports=%d want 1", len(containerPorts.Content))
+	}
+	if got, err := rawScalarField(containerPorts.Content[0], "containerPort"); err != nil || got != "80" {
+		t.Errorf("container ports[0].containerPort = %q (err=%v), want 80", got, err)
+	}
+	assertExactSelector := func(rel string, root *yaml.Node, want map[string]string) {
+		t.Helper()
+		specNode, err := mappingField(root, rel, "spec")
+		if err != nil {
+			t.Fatal(err)
+		}
+		selector, err := mappingField(specNode, rel+".spec", "selector")
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries, err := mappingEntries(selector, rel+".spec.selector")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != len(want) {
+			t.Fatalf("%s spec.selector = %d keys, want %v", rel, len(entries), want)
+		}
+		for key, expected := range want {
+			node, ok := entries[key]
+			if !ok {
+				t.Errorf("%s spec.selector missing %q, want %q", rel, key, expected)
+				continue
+			}
+			if got, err := scalarString(node, rel+".spec.selector."+key); err != nil || got != expected {
+				t.Errorf("%s spec.selector.%s = %q (err=%v), want %q", rel, key, got, err, expected)
+			}
+		}
+	}
+	setupServiceRoot := assertIdentity("setup/service.yaml", "v1", "Service", "web", true)
+	assertExactSelector("setup/service.yaml", setupServiceRoot, map[string]string{"app": "web-typo"})
+	solutionServiceRoot := assertIdentity("solution/solution.yaml", "v1", "Service", "web", true)
+	assertExactSelector("solution/solution.yaml", solutionServiceRoot, map[string]string{"app": "web"})
+	for _, svc := range []struct {
+		rel  string
+		root *yaml.Node
+	}{
+		{"setup/service.yaml", setupServiceRoot},
+		{"solution/solution.yaml", solutionServiceRoot},
+	} {
+		if got, err := scalarStringField(svc.root, "spec", "type"); err != nil || got != "ClusterIP" {
+			t.Errorf("%s spec.type = %q (err=%v), want ClusterIP", svc.rel, got, err)
+		}
+		spec, err := mappingField(svc.root, svc.rel, "spec")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ports, err := mappingField(spec, svc.rel+".spec", "ports")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ports.Content) != 1 {
+			t.Fatalf("%s ports=%d want 1", svc.rel, len(ports.Content))
+		}
+		for key, want := range map[string]string{"port": "80", "targetPort": "80", "protocol": "TCP"} {
+			if got, err := rawScalarField(ports.Content[0], key); err != nil || got != want {
+				t.Errorf("%s ports[0].%s = %q (err=%v), want %q", svc.rel, key, got, err, want)
+			}
+		}
+	}
+
+	if after := snapshotTree(t, sourceDir); !reflect.DeepEqual(before, after) {
+		t.Fatalf("source challenge tree was modified")
+	}
+}
+
 func decodeYAMLDocumentsForTest(t *testing.T, content []byte) []*yaml.Node {
 	t.Helper()
 	docs, err := decodeYAMLDocuments(content)
@@ -2206,9 +2500,10 @@ func TestPlanFixtureLocalizedText(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, original := range map[string]string{
-		"basic-workload":       "exam-basic",
-		"broken-deployment":    "exam-repair",
-		"rbac-service-account": "exam-rbac",
+		"basic-workload":          "exam-basic",
+		"broken-deployment":       "exam-repair",
+		"broken-service-selector": "exam-selector",
+		"rbac-service-account":    "exam-rbac",
 	} {
 		t.Run(id, func(t *testing.T) {
 			source, ok := registry.Get(id)
@@ -2327,7 +2622,7 @@ func TestShippedChallengesHaveSingleTextPerLanguage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"basic-workload", "broken-deployment", "rbac-service-account"} {
+	for _, id := range []string{"basic-workload", "broken-deployment", "broken-service-selector", "rbac-service-account"} {
 		t.Run(id, func(t *testing.T) {
 			var raw challenges.Challenge
 			content, err := os.ReadFile(filepath.Join(root, id, "challenge.yaml")) //nolint:gosec // path is a shipped challenge fixture in the repository.
@@ -2408,6 +2703,7 @@ func TestShippedChallengesPreserveStructure(t *testing.T) {
 		verb, subjectKind, subjectName, subjectNamespace                    string
 		port, targetPort, minAvailable                                      int32
 		labels                                                              map[string]string
+		valueMap                                                            map[string]any
 	}
 	want := map[string]struct {
 		id, difficulty, cluster, solutionFile string
@@ -2443,6 +2739,21 @@ func TestShippedChallengesPreserveStructure(t *testing.T) {
 				{id: "container-image", typ: "container_image", apiVersion: "apps/v1", kind: "Deployment", namespace: "exam-repair", name: "portal", container: "portal", value: "nginx:1.27"},
 				{id: "deployment-replicas", typ: "field_equals", apiVersion: "apps/v1", kind: "Deployment", namespace: "exam-repair", name: "portal", field: "spec.replicas", value: "2"},
 				{id: "deployment-available", typ: "deployment_available", apiVersion: "apps/v1", kind: "Deployment", namespace: "exam-repair", name: "portal", minAvailable: 2},
+			},
+		},
+		"broken-service-selector": {
+			id: "broken-service-selector", difficulty: "beginner", cluster: "kind",
+			tags:         []string{"cka", "ckad", "service", "troubleshooting"},
+			setupApply:   []string{"setup/namespace.yaml", "setup/deployment.yaml", "setup/service.yaml"},
+			resetDelete:  []string{"solution/solution.yaml", "setup/service.yaml", "setup/deployment.yaml", "setup/namespace.yaml"},
+			solutionFile: "solution/solution.yaml",
+			checks: []wantCheck{
+				{id: "deployment-exists", typ: "resource_exists", apiVersion: "apps/v1", kind: "Deployment", namespace: "exam-selector", name: "web"},
+				{id: "service-exists", typ: "resource_exists", apiVersion: "v1", kind: "Service", namespace: "exam-selector", name: "web"},
+				{id: "deployment-label", typ: "field_equals", apiVersion: "apps/v1", kind: "Deployment", namespace: "exam-selector", name: "web", field: "spec.template.metadata.labels.app", value: "web"},
+				{id: "service-port", typ: "service_port", apiVersion: "v1", kind: "Service", namespace: "exam-selector", name: "web", port: 80, targetPort: 80},
+				{id: "service-selector", typ: "service_selector_matches", apiVersion: "v1", kind: "Service", namespace: "exam-selector", name: "web", labels: map[string]string{"app": "web"}},
+				{id: "service-selector-exact", typ: "field_equals", apiVersion: "v1", kind: "Service", namespace: "exam-selector", name: "web", field: "spec.selector", value: "map[app:web]", valueMap: map[string]any{"app": "web"}},
 			},
 		},
 		"rbac-service-account": {
@@ -2512,6 +2823,9 @@ func TestShippedChallengesPreserveStructure(t *testing.T) {
 					!reflect.DeepEqual(check.Labels, w.labels) {
 					t.Errorf("spec.checks[%d] = %+v, want %+v", i, check, w)
 				}
+				if w.valueMap != nil && !reflect.DeepEqual(check.Value, w.valueMap) {
+					t.Errorf("spec.checks[%d].value = %#v, want %#v", i, check.Value, w.valueMap)
+				}
 			}
 		})
 	}
@@ -2539,7 +2853,7 @@ func TestShippedChallengesRenderLocaleMapsAndPreserveEnglishProgress(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := []string{"basic-workload", "broken-deployment", "rbac-service-account"}
+	ids := []string{"basic-workload", "broken-deployment", "broken-service-selector", "rbac-service-account"}
 	progressPath := filepath.Join(t.TempDir(), "progress.json")
 	store, err := progress.NewStore(progressPath)
 	if err != nil {

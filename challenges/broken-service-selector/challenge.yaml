@@ -1,0 +1,170 @@
+apiVersion: cktrain.dev/v1alpha1
+kind: Challenge
+metadata:
+  id: broken-service-selector
+  titleI18n:
+    de: Service-Selektor reparieren
+    en: Repair a Service selector
+  difficulty: beginner
+  tags:
+    - cka
+    - ckad
+    - service
+    - troubleshooting
+spec:
+  cluster: kind
+  summaryI18n:
+    de: Der Service web im Namespace exam-selector erreicht keine Pods, weil sein Selektor nicht zu den Pod-Labels passt. Finde die Ursache und repariere den Service.
+    en: The web Service in the exam-selector namespace routes no traffic to Pods because its selector does not match the Pod labels. Find the cause and repair the Service.
+  instructionsI18n:
+    de:
+      - Untersuche den vorhandenen Service web, das Deployment web und seine Pods im Namespace exam-selector.
+      - Richte den Selektor des vorhandenen Service web so aus, dass er zu den Pod-Labels des Deployments passt.
+      - Behalte das Deployment und die Portzuordnung des Service unverändert.
+    en:
+      - Inspect the existing web Service, the web Deployment and its Pods in the exam-selector namespace.
+      - Align the selector of the existing web Service with the Pod labels of the Deployment.
+      - Keep the Deployment and the Service port mapping unchanged.
+  setup:
+    apply:
+      - setup/namespace.yaml
+      - setup/deployment.yaml
+      - setup/service.yaml
+  reset:
+    delete:
+      - solution/solution.yaml
+      - setup/service.yaml
+      - setup/deployment.yaml
+      - setup/namespace.yaml
+  hints:
+    - titleI18n:
+        de: Selektor und Pod-Labels vergleichen
+        en: Compare the selector and Pod labels
+      textI18n:
+        de: |
+          Vergleiche den Selektor des Service mit den Labels der Pods.
+
+          ```sh
+          kubectl get service web -n exam-selector -o yaml
+          kubectl get pods -n exam-selector --show-labels
+          kubectl get endpointslices -l kubernetes.io/service-name=web -n exam-selector
+          ```
+
+          Welche Labels tragen die Pods? Welche Label-Werte erwartet der Service?
+        en: |
+          Compare the Service selector with the labels on the Pods.
+
+          ```sh
+          kubectl get service web -n exam-selector -o yaml
+          kubectl get pods -n exam-selector --show-labels
+          kubectl get endpointslices -l kubernetes.io/service-name=web -n exam-selector
+          ```
+
+          Which labels do the Pods carry? Which label values does the Service expect?
+    - titleI18n:
+        de: Vorhandenen Service reparieren
+        en: Repair the existing Service
+      textI18n:
+        de: |
+          Ersetze im Selektor des vorhandenen Service den Wert von `app` durch das Label der Pods.
+
+          ```sh
+          kubectl patch service web -n exam-selector --type=json -p='[{"op":"replace","path":"/spec/selector/app","value":"web"}]'
+          ```
+
+          Zusätzliche Selektor-Schlüssel, die die Pods nicht tragen, schließen die Pods aus: Der Service wählt nur Pods aus, die alle Selektor-Paare erfüllen.
+
+          Prüfe anschließend, ob ein bereiter Backend-Endpunkt erscheint.
+
+          ```sh
+          kubectl get endpointslices -l kubernetes.io/service-name=web -n exam-selector
+          ```
+        en: |
+          Replace the `app` value in the existing Service selector with the Pods' label.
+
+          ```sh
+          kubectl patch service web -n exam-selector --type=json -p='[{"op":"replace","path":"/spec/selector/app","value":"web"}]'
+          ```
+
+          Extra selector keys that the Pods do not carry also exclude the Pods: the Service selects only Pods that satisfy every selector pair.
+
+          Then check that a ready backend endpoint appears.
+
+          ```sh
+          kubectl get endpointslices -l kubernetes.io/service-name=web -n exam-selector
+          ```
+  solution:
+    file: solution/solution.yaml
+    explanationI18n:
+      de: Der Service web suchte mit app=web-typo nach einem Label, das die Pods nicht tragen. Mit dem korrigierten Selektor app=web findet der Service die Pods des Deployments und leitet Anfragen an Port 80 weiter.
+      en: The web Service selected with app=web-typo, a label the Pods do not carry. With the corrected selector app=web, the Service finds the Deployment's Pods and forwards traffic to port 80.
+  checks:
+    - id: deployment-exists
+      type: resource_exists
+      messageI18n:
+        de: Das Deployment web existiert im Namespace exam-selector.
+        en: The web Deployment exists in the exam-selector namespace.
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: exam-selector
+        name: web
+    - id: service-exists
+      type: resource_exists
+      messageI18n:
+        de: Der Service web existiert im Namespace exam-selector.
+        en: The web Service exists in the exam-selector namespace.
+      resource:
+        apiVersion: v1
+        kind: Service
+        namespace: exam-selector
+        name: web
+    - id: deployment-label
+      type: field_equals
+      messageI18n:
+        de: Das Pod-Template setzt das Label app=web.
+        en: The Pod template sets the app=web label.
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: exam-selector
+        name: web
+      field: spec.template.metadata.labels.app
+      value: web
+    - id: service-port
+      type: service_port
+      messageI18n:
+        de: Der Service stellt Port 80 auf TargetPort 80 bereit.
+        en: The Service exposes port 80 on target port 80.
+      resource:
+        apiVersion: v1
+        kind: Service
+        namespace: exam-selector
+        name: web
+      port: 80
+      targetPort: 80
+    - id: service-selector
+      type: service_selector_matches
+      messageI18n:
+        de: Der Service-Selektor wählt Pods mit dem Label app=web aus.
+        en: The Service selector selects Pods with the app=web label.
+      resource:
+        apiVersion: v1
+        kind: Service
+        namespace: exam-selector
+        name: web
+      labels:
+        app: web
+    - id: service-selector-exact
+      type: field_equals
+      messageI18n:
+        de: Der Service-Selektor besteht genau aus app=web.
+        en: The Service selector contains exactly app=web.
+      resource:
+        apiVersion: v1
+        kind: Service
+        namespace: exam-selector
+        name: web
+      field: spec.selector
+      value:
+        app: web
