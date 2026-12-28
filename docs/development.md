@@ -255,7 +255,7 @@ readiness, falling back to `post-create` when needed.
 tilt up
 ```
 
-The app is available at [http://localhost:8080](http://localhost:8080).
+The app is available at [http://localhost:8080](http://localhost:8080). The devcontainer forwards port 8080 explicitly via `forwardPorts`, so the app is reachable in the browser right after the server starts, independent of VS Code's automatic port detection.
 
 **Alternative — plain Go:**
 
