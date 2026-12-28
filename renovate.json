@@ -9,6 +9,10 @@
     "dockerfile",
     "custom.regex"
   ],
+  "prHourlyLimit": 0,
+  "prConcurrentLimit": 0,
+  "separateMajorMinor": true,
+  "constraints": { "gomodMod": "v0.10.0" },
   "minimumReleaseAge": "7 days",
   "vulnerabilityAlerts": {
     "minimumReleaseAge": null
@@ -38,7 +42,6 @@
     {
       "groupName": "go-toolchain",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
       "separateMinorPatch": false,
       "matchManagers": ["gomod"],
       "matchDepNames": ["go"],
@@ -62,7 +65,6 @@
     {
       "groupName": "govulncheck",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
       "separateMinorPatch": false,
       "matchManagers": ["mise"],
       "matchDepNames": ["go:golang.org/x/vuln/cmd/govulncheck"]
@@ -70,7 +72,6 @@
     {
       "groupName": "arbitre",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
       "separateMinorPatch": false,
       "matchManagers": ["mise"],
       "matchDepNames": ["github:jdx/arbitre"]
@@ -78,7 +79,6 @@
     {
       "groupName": "golangci-lint",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
       "separateMinorPatch": false,
       "matchManagers": ["mise"],
       "matchDepNames": ["golangci-lint"]
@@ -86,7 +86,6 @@
     {
       "groupName": "tilt",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
       "separateMinorPatch": false,
       "matchManagers": ["mise"],
       "matchDepNames": ["tilt"]
@@ -94,7 +93,6 @@
     {
       "groupName": "helm",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
       "separateMinorPatch": false,
       "matchManagers": ["mise"],
       "matchDepNames": ["helm"]
@@ -102,7 +100,6 @@
     {
       "groupName": "act",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
       "separateMinorPatch": false,
       "matchManagers": ["mise"],
       "matchDepNames": ["act"]
@@ -110,7 +107,6 @@
     {
       "groupName": "vim",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
       "separateMinorPatch": false,
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["vim"]
@@ -123,7 +119,6 @@
     {
       "groupName": "jq",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
       "separateMinorPatch": false,
       "matchManagers": ["mise"],
       "matchDepNames": ["jq"]
@@ -131,7 +126,6 @@
     {
       "groupName": "trivy",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
       "separateMinorPatch": false,
       "matchManagers": ["mise"],
       "matchDepNames": ["aqua:aquasecurity/trivy"]
@@ -139,7 +133,6 @@
     {
       "groupName": "browser",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
       "separateMinorPatch": false,
       "matchManagers": ["dockerfile"],
       "matchFileNames": ["internal/e2e/browser.Dockerfile"],
@@ -148,7 +141,6 @@
     {
       "groupName": "kubernetes-tooling",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
       "separateMinorPatch": false,
       "matchManagers": ["mise", "custom.regex"],
       "matchDepNames": ["kind", "kubectl", "kindest/node"]
@@ -156,25 +148,23 @@
     {
       "groupName": "go-modules",
       "groupSingleUpdates": true,
-      "separateMajorMinor": true,
       "separateMinorPatch": false,
       "matchManagers": ["gomod"],
       "matchDepTypes": ["require", "indirect"],
       "matchPackageNames": ["!k8s.io/**", "!sigs.k8s.io/**"],
       "enabled": true,
-      "postUpdateOptions": ["gomodTidy"],
+      "postUpdateOptions": ["gomodTidy", "gomodUpdateImportPaths"],
       "constraintsFiltering": "strict"
     },
     {
       "groupName": "kubernetes-modules",
       "groupSingleUpdates": true,
-      "separateMajorMinor": true,
       "separateMinorPatch": false,
       "matchManagers": ["gomod"],
       "matchDepTypes": ["require", "indirect"],
       "matchPackageNames": ["k8s.io/**", "sigs.k8s.io/**"],
       "enabled": true,
-      "postUpdateOptions": ["gomodTidy"],
+      "postUpdateOptions": ["gomodTidy", "gomodUpdateImportPaths"],
       "constraintsFiltering": "strict"
     },
     {
@@ -192,14 +182,12 @@
     {
       "groupName": "github-actions",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
       "separateMinorPatch": false,
       "matchManagers": ["github-actions"]
     },
     {
       "groupName": "renovate",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
       "separateMinorPatch": false,
       "matchManagers": ["mise"],
       "matchDepNames": ["npm:renovate"]
@@ -207,7 +195,6 @@
     {
       "groupName": "devcontainer-images",
       "groupSingleUpdates": true,
-      "separateMajorMinor": false,
       "separateMinorPatch": false,
       "matchManagers": ["devcontainer", "dockerfile"],
       "matchPackageNames": ["!chromedp/headless-shell"]
@@ -221,6 +208,10 @@
       "matchManagers": ["devcontainer"],
       "matchDepNames": ["ghcr.io/devcontainers/features/docker-in-docker"],
       "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "matchUpdateTypes": ["major"],
+      "groupName": null
     }
   ]
 }

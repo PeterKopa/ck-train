@@ -784,7 +784,10 @@ only to the Renovate step.
 
 ### Topic groups
 
-Renovate grouping is generally configured to open one pull request per topic.
+Each eligible major update gets its own pull request per dependency.
+Renovate groups minor and patch updates by topic. The weekly run can open
+all eligible pull requests in one pass because both the hourly and concurrent
+Renovate PR limits are disabled.
 All groups work with the GitHub App token, including GitHub Actions updates that
 touch files under `.github/workflows/`:
 
@@ -814,17 +817,17 @@ This lets Kubernetes libraries choose when to migrate their imports. Minor
 and patch updates remain enabled. The project's direct YAML v4 dependency
 follows the regular Go module rules.
 
-The Go modules and Kubernetes modules topics set `separateMajorMinor: true`, so
-Renovate can open up to two pull requests per topic: one for major updates
-(branch `renovate/major-go-modules` or `renovate/major-kubernetes-modules`) and
-one combining minor and patch updates (branch `renovate/go-modules` or
-`renovate/kubernetes-modules`). A major pull request is titled with ` (major)`
-when it holds a single update or updates with different target major numbers;
-when several updates share a target major number, the title carries that version
-instead, for example `chore(deps): update go-modules to v4`. A major pull request
-that only adds an unused module path fails `go mod tidy -diff` and needs a manual
-or upstream migration before merge; tidy minor and patch pull requests can
-proceed independently.
+For major updates in both Go module groups, `gomodUpdateImportPaths` lets
+Renovate rewrite versioned imports in Go source files before running
+`go mod tidy`. The workflow uses `actions/setup-go` to select the Go version
+from `go.mod` and add the Go binary directory to `PATH`. Renovate installs
+`github.com/marwan-at-work/mod` at the version pinned by `constraints.gomodMod`
+in `renovate.json` when it needs to migrate imports.
+
+Review each major update for API changes and compatibility with related
+modules. Indirect dependencies may still need an upstream migration.
+Minor and patch updates continue to share `renovate/go-modules` or
+`renovate/kubernetes-modules`.
 
 ### Merge Confidence
 
