@@ -205,6 +205,8 @@ func (v *Verifier) evaluate(ctx context.Context, check challenges.Check) (bool, 
 		}
 
 		return false, fmt.Sprintf("%s/%s: Ready erwartet True, gefunden %s", check.Resource.Kind, check.Resource.Name, status), nil
+	case "rbac_can_i":
+		return v.evaluateRBACCanI(ctx, check)
 	default:
 		return false, "", fmt.Errorf("unsupported check type %q", check.Type)
 	}
@@ -237,6 +239,119 @@ func (v *Verifier) evaluateDataKey(ctx context.Context, check challenges.Check, 
 	}
 
 	return true, "", nil
+}
+
+func (v *Verifier) evaluateRBACCanI(ctx context.Context, check challenges.Check) (bool, string, error) {
+	if err := check.ValidateRBACCanI(); err != nil {
+		return false, "", err
+	}
+
+	gv, err := schema.ParseGroupVersion(check.Resource.APIVersion)
+	if err != nil || gv.Version == "" {
+		return false, "", fmt.Errorf("check %s: invalid resource apiVersion %q for rbac_can_i", check.ID, check.Resource.APIVersion)
+	}
+
+	mapping, err := v.mapper.RESTMapping(schema.GroupKind{Group: gv.Group, Kind: check.Resource.Kind}, gv.Version)
+	if err != nil {
+		return false, "", fmt.Errorf("check %s: resolve mapping for %s/%s: %w", check.ID, check.Resource.APIVersion, check.Resource.Kind, err)
+	}
+
+	namespaced := mapping.Scope.Name() == meta.RESTScopeNameNamespace
+	if namespaced && strings.TrimSpace(check.Resource.Namespace) == "" {
+		return false, "", fmt.Errorf("check %s: rbac_can_i requires resource.namespace for namespaced resource %s/%s", check.ID, check.Resource.APIVersion, check.Resource.Kind)
+	}
+	if !namespaced && strings.TrimSpace(check.Resource.Namespace) != "" {
+		return false, "", fmt.Errorf("check %s: rbac_can_i requires resource.namespace to be empty for cluster-scoped resource %s/%s", check.ID, check.Resource.APIVersion, check.Resource.Kind)
+	}
+
+	resourceAttributes := map[string]any{
+		"verb":     check.Verb,
+		"group":    mapping.Resource.Group,
+		"version":  mapping.Resource.Version,
+		"resource": mapping.Resource.Resource,
+	}
+	if strings.TrimSpace(check.Resource.Name) != "" {
+		resourceAttributes["name"] = check.Resource.Name
+	}
+	if strings.TrimSpace(check.Resource.Namespace) != "" {
+		resourceAttributes["namespace"] = check.Resource.Namespace
+	}
+
+	spec := map[string]any{
+		"resourceAttributes": resourceAttributes,
+	}
+	switch check.Subject.Kind {
+	case "ServiceAccount":
+		spec["user"] = "system:serviceaccount:" + check.Subject.Namespace + ":" + check.Subject.Name
+		spec["groups"] = []any{
+			"system:serviceaccounts",
+			"system:serviceaccounts:" + check.Subject.Namespace,
+			"system:authenticated",
+		}
+	case "User":
+		spec["user"] = check.Subject.Name
+		if check.Subject.Name == "system:anonymous" {
+			spec["groups"] = []any{"system:unauthenticated"}
+		} else {
+			spec["groups"] = []any{"system:authenticated"}
+		}
+	case "Group":
+		spec["groups"] = []any{check.Subject.Name}
+	}
+
+	review := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "authorization.k8s.io/v1",
+		"kind":       "SubjectAccessReview",
+		"spec":       spec,
+	}}
+	created, err := v.dynamic.Resource(schema.GroupVersionResource{Group: "authorization.k8s.io", Version: "v1", Resource: "subjectaccessreviews"}).Create(ctx, review, metav1.CreateOptions{})
+	if err != nil {
+		return false, "", fmt.Errorf("check %s: create SubjectAccessReview: %w", check.ID, err)
+	}
+
+	allowedValue, found := lookupField(created.Object, "status.allowed")
+	allowed, ok := allowedValue.(bool)
+	if !found || !ok {
+		return false, "", fmt.Errorf("check %s: SubjectAccessReview status.allowed is missing or invalid", check.ID)
+	}
+	if allowed {
+		return true, "", nil
+	}
+
+	var subjectLabel string
+	switch check.Subject.Kind {
+	case "ServiceAccount":
+		subjectLabel = "ServiceAccount " + check.Subject.Namespace + "/" + check.Subject.Name
+	case "User":
+		subjectLabel = "User " + check.Subject.Name
+	case "Group":
+		subjectLabel = "Gruppe " + check.Subject.Name
+	}
+
+	target := mapping.Resource.Resource
+	if mapping.Resource.Group != "" {
+		target += "." + mapping.Resource.Group
+	}
+	if strings.TrimSpace(check.Resource.Name) != "" {
+		target += "/" + check.Resource.Name
+	}
+	if namespaced {
+		target += " in Namespace " + check.Resource.Namespace
+	}
+
+	detail := fmt.Sprintf("%s darf %s nicht auf %s", subjectLabel, check.Verb, target)
+	if reason, ok := lookupField(created.Object, "status.reason"); ok {
+		if text, ok := reason.(string); ok && text != "" {
+			detail += " (" + text + ")"
+		}
+	}
+	if evaluationError, ok := lookupField(created.Object, "status.evaluationError"); ok {
+		if text, ok := evaluationError.(string); ok && text != "" {
+			detail += " (Auswertungsfehler: " + text + ")"
+		}
+	}
+
+	return false, detail, nil
 }
 
 func (v *Verifier) fetch(ctx context.Context, ref challenges.ResourceRef) (*unstructured.Unstructured, bool, error) {

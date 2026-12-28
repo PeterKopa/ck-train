@@ -2,6 +2,7 @@ package kube
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -489,6 +490,410 @@ func TestVerifyPodReady(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v, client := newFakeVerifier(tc.objects...)
+			results, err := v.Verify(t.Context(), []challenges.Check{tc.check})
+			if err == nil || err.Error() != tc.wantErr || results != nil {
+				t.Errorf("got %+v, %v, want no results and error %q", results, err, tc.wantErr)
+			}
+			if actions := client.Actions(); len(actions) != 0 {
+				t.Errorf("got %d fake client actions, want none", len(actions))
+			}
+		})
+	}
+}
+
+func TestVerifyRBACCanI(t *testing.T) {
+	t.Parallel()
+
+	serviceAccount := challenges.Check{
+		ID:       "rbac",
+		Type:     "rbac_can_i",
+		Verb:     "list",
+		Subject:  &challenges.SubjectRef{Kind: "ServiceAccount", Name: "ci-runner", Namespace: "runners"},
+		Resource: challenges.ResourceRef{APIVersion: "v1", Kind: "Pod", Namespace: "exam-rbac"},
+	}
+	user := challenges.Check{
+		ID:       "rbac",
+		Type:     "rbac_can_i",
+		Verb:     "get",
+		Subject:  &challenges.SubjectRef{Kind: "User", Name: "alice"},
+		Resource: challenges.ResourceRef{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "exam-rbac", Name: "web"},
+	}
+	anonymous := user
+	anonymous.Subject = &challenges.SubjectRef{Kind: "User", Name: "system:anonymous"}
+	group := challenges.Check{
+		ID:       "rbac",
+		Type:     "rbac_can_i",
+		Verb:     "get",
+		Subject:  &challenges.SubjectRef{Kind: "Group", Name: "exam-readers"},
+		Resource: challenges.ResourceRef{APIVersion: "v1", Kind: "Namespace", Name: "exam-rbac"},
+	}
+	whitespaceNamespaceGroup := group
+	whitespaceNamespaceGroup.Resource.Namespace = "   "
+	whitespaceName := challenges.Check{
+		ID:       "rbac",
+		Type:     "rbac_can_i",
+		Verb:     "get",
+		Subject:  &challenges.SubjectRef{Kind: "User", Name: "alice"},
+		Resource: challenges.ResourceRef{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "exam-rbac", Name: "   "},
+	}
+
+	serviceAccountSpec := map[string]any{
+		"resourceAttributes": map[string]any{
+			"verb":      "list",
+			"group":     "",
+			"version":   "v1",
+			"resource":  "pods",
+			"namespace": "exam-rbac",
+		},
+		"user": "system:serviceaccount:runners:ci-runner",
+		"groups": []any{
+			"system:serviceaccounts",
+			"system:serviceaccounts:runners",
+			"system:authenticated",
+		},
+	}
+	userSpec := map[string]any{
+		"resourceAttributes": map[string]any{
+			"verb":      "get",
+			"group":     "apps",
+			"version":   "v1",
+			"resource":  "deployments",
+			"name":      "web",
+			"namespace": "exam-rbac",
+		},
+		"user":   "alice",
+		"groups": []any{"system:authenticated"},
+	}
+	anonymousSpec := map[string]any{
+		"resourceAttributes": map[string]any{
+			"verb":      "get",
+			"group":     "apps",
+			"version":   "v1",
+			"resource":  "deployments",
+			"name":      "web",
+			"namespace": "exam-rbac",
+		},
+		"user":   "system:anonymous",
+		"groups": []any{"system:unauthenticated"},
+	}
+	groupSpec := map[string]any{
+		"resourceAttributes": map[string]any{
+			"verb":     "get",
+			"group":    "",
+			"version":  "v1",
+			"resource": "namespaces",
+			"name":     "exam-rbac",
+		},
+		"groups": []any{"exam-readers"},
+	}
+	whitespaceNameSpec := map[string]any{
+		"resourceAttributes": map[string]any{
+			"verb":      "get",
+			"group":     "apps",
+			"version":   "v1",
+			"resource":  "deployments",
+			"namespace": "exam-rbac",
+		},
+		"user":   "alice",
+		"groups": []any{"system:authenticated"},
+	}
+
+	for _, tc := range []struct {
+		name       string
+		check      challenges.Check
+		status     map[string]any
+		wantPassed bool
+		wantDetail string
+		wantSpec   map[string]any
+	}{
+		{
+			name:       "service account allowed",
+			check:      serviceAccount,
+			status:     map[string]any{"allowed": true},
+			wantPassed: true,
+			wantSpec:   serviceAccountSpec,
+		},
+		{
+			name:       "service account allowed with evaluation error",
+			check:      serviceAccount,
+			status:     map[string]any{"allowed": true, "evaluationError": "webhook timeout"},
+			wantPassed: true,
+			wantSpec:   serviceAccountSpec,
+		},
+		{
+			name:       "service account denied",
+			check:      serviceAccount,
+			status:     map[string]any{"allowed": false},
+			wantDetail: "ServiceAccount runners/ci-runner darf list nicht auf pods in Namespace exam-rbac",
+			wantSpec:   serviceAccountSpec,
+		},
+		{
+			name:       "service account denied with reason and evaluation error",
+			check:      serviceAccount,
+			status:     map[string]any{"allowed": false, "reason": "denied by policy", "evaluationError": "webhook timeout"},
+			wantDetail: "ServiceAccount runners/ci-runner darf list nicht auf pods in Namespace exam-rbac (denied by policy) (Auswertungsfehler: webhook timeout)",
+			wantSpec:   serviceAccountSpec,
+		},
+		{
+			name:       "user allowed",
+			check:      user,
+			status:     map[string]any{"allowed": true},
+			wantPassed: true,
+			wantSpec:   userSpec,
+		},
+		{
+			name:       "user denied",
+			check:      user,
+			status:     map[string]any{"allowed": false},
+			wantDetail: "User alice darf get nicht auf deployments.apps/web in Namespace exam-rbac",
+			wantSpec:   userSpec,
+		},
+		{
+			name:       "anonymous user denied",
+			check:      anonymous,
+			status:     map[string]any{"allowed": false},
+			wantDetail: "User system:anonymous darf get nicht auf deployments.apps/web in Namespace exam-rbac",
+			wantSpec:   anonymousSpec,
+		},
+		{
+			name:       "group allowed",
+			check:      group,
+			status:     map[string]any{"allowed": true},
+			wantPassed: true,
+			wantSpec:   groupSpec,
+		},
+		{
+			name:       "group denied",
+			check:      group,
+			status:     map[string]any{"allowed": false},
+			wantDetail: "Gruppe exam-readers darf get nicht auf namespaces/exam-rbac",
+			wantSpec:   groupSpec,
+		},
+		{
+			name:       "cluster-scoped whitespace namespace allowed",
+			check:      whitespaceNamespaceGroup,
+			status:     map[string]any{"allowed": true},
+			wantPassed: true,
+			wantSpec:   groupSpec,
+		},
+		{
+			name:       "whitespace resource name denied",
+			check:      whitespaceName,
+			status:     map[string]any{"allowed": false},
+			wantDetail: "User alice darf get nicht auf deployments.apps in Namespace exam-rbac",
+			wantSpec:   whitespaceNameSpec,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			v, client := newFakeVerifier()
+			var created *unstructured.Unstructured
+			client.PrependReactor("create", "subjectaccessreviews", func(action ktesting.Action) (bool, runtime.Object, error) {
+				createAction, ok := action.(ktesting.CreateAction)
+				if !ok {
+					t.Errorf("got action %T, want CreateAction", action)
+					return true, nil, nil
+				}
+				var isUnstructured bool
+				created, isUnstructured = createAction.GetObject().(*unstructured.Unstructured)
+				if !isUnstructured {
+					t.Errorf("got object %T, want *unstructured.Unstructured", createAction.GetObject())
+					return true, nil, nil
+				}
+				return true, &unstructured.Unstructured{Object: map[string]any{
+					"apiVersion": "authorization.k8s.io/v1",
+					"kind":       "SubjectAccessReview",
+					"status":     tc.status,
+				}}, nil
+			})
+
+			results, err := v.Verify(t.Context(), []challenges.Check{tc.check})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := Result{ID: tc.check.ID, Type: tc.check.Type, Message: tc.check.Message, Passed: tc.wantPassed, Detail: tc.wantDetail}
+			if len(results) != 1 || results[0] != want {
+				t.Fatalf("got %+v, want %+v", results, want)
+			}
+
+			actions := client.Actions()
+			if len(actions) != 1 {
+				t.Fatalf("got %d actions, want 1", len(actions))
+			}
+			createAction, ok := actions[0].(ktesting.CreateAction)
+			if !ok {
+				t.Fatalf("got action %T, want CreateAction", actions[0])
+			}
+			if createAction.GetNamespace() != "" {
+				t.Errorf("got create namespace %q, want empty", createAction.GetNamespace())
+			}
+			wantResource := schema.GroupVersionResource{Group: "authorization.k8s.io", Version: "v1", Resource: "subjectaccessreviews"}
+			if createAction.GetResource() != wantResource {
+				t.Errorf("got resource %+v, want %+v", createAction.GetResource(), wantResource)
+			}
+			if created == nil {
+				t.Fatal("no SubjectAccessReview captured")
+			}
+			if created.Object["apiVersion"] != "authorization.k8s.io/v1" || created.Object["kind"] != "SubjectAccessReview" {
+				t.Errorf("got apiVersion %v kind %v, want authorization.k8s.io/v1 SubjectAccessReview", created.Object["apiVersion"], created.Object["kind"])
+			}
+			if !reflect.DeepEqual(created.Object["spec"], tc.wantSpec) {
+				t.Errorf("got spec %#v, want %#v", created.Object["spec"], tc.wantSpec)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name   string
+		status map[string]any
+	}{
+		{"missing status", nil},
+		{"missing allowed", map[string]any{"reason": "missing"}},
+		{"non-boolean allowed", map[string]any{"allowed": "true"}},
+		{"numeric allowed", map[string]any{"allowed": 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			v, client := newFakeVerifier()
+			client.PrependReactor("create", "subjectaccessreviews", func(action ktesting.Action) (bool, runtime.Object, error) {
+				response := map[string]any{
+					"apiVersion": "authorization.k8s.io/v1",
+					"kind":       "SubjectAccessReview",
+				}
+				if tc.status != nil {
+					response["status"] = tc.status
+				}
+				return true, &unstructured.Unstructured{Object: response}, nil
+			})
+
+			results, err := v.Verify(t.Context(), []challenges.Check{serviceAccount})
+			const wantErr = "check rbac: SubjectAccessReview status.allowed is missing or invalid"
+			if err == nil || err.Error() != wantErr || results != nil {
+				t.Errorf("got %+v, %v, want no results and error %q", results, err, wantErr)
+			}
+			if actions := client.Actions(); len(actions) != 1 {
+				t.Errorf("got %d actions, want 1", len(actions))
+			}
+		})
+	}
+
+	t.Run("forbidden create", func(t *testing.T) {
+		t.Parallel()
+
+		v, client := newFakeVerifier()
+		client.PrependReactor("create", "subjectaccessreviews", func(action ktesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "authorization.k8s.io", Resource: "subjectaccessreviews"}, "", errors.New("access denied"))
+		})
+		results, err := v.Verify(t.Context(), []challenges.Check{serviceAccount})
+		if err == nil || !apierrors.IsForbidden(err) || results != nil {
+			t.Fatalf("got %+v, %v, want no results and a forbidden error", results, err)
+		}
+		const wantErr = "check rbac: create SubjectAccessReview: subjectaccessreviews.authorization.k8s.io is forbidden: access denied"
+		if err.Error() != wantErr {
+			t.Errorf("got error %q, want %q", err, wantErr)
+		}
+		if actions := client.Actions(); len(actions) != 1 {
+			t.Errorf("got %d actions, want 1", len(actions))
+		}
+	})
+
+	t.Run("unmapped kind", func(t *testing.T) {
+		t.Parallel()
+
+		v, client := newFakeVerifier()
+		check := challenges.Check{
+			ID:       "rbac",
+			Type:     "rbac_can_i",
+			Verb:     "list",
+			Subject:  &challenges.SubjectRef{Kind: "ServiceAccount", Name: "ci-runner", Namespace: "runners"},
+			Resource: challenges.ResourceRef{APIVersion: "v1", Kind: "Unknown", Namespace: "exam-rbac"},
+		}
+		results, err := v.Verify(t.Context(), []challenges.Check{check})
+		if err == nil || !strings.Contains(err.Error(), "check rbac: resolve mapping for v1/Unknown: ") || results != nil {
+			t.Errorf("got %+v, %v, want no results and mapping error", results, err)
+		}
+		if actions := client.Actions(); len(actions) != 0 {
+			t.Errorf("got %d fake client actions, want none", len(actions))
+		}
+	})
+
+	for _, tc := range []struct {
+		name    string
+		check   challenges.Check
+		wantErr string
+	}{
+		{
+			name: "configuration error missing verb",
+			check: challenges.Check{
+				ID:       "rbac",
+				Type:     "rbac_can_i",
+				Subject:  &challenges.SubjectRef{Kind: "ServiceAccount", Name: "ci-runner", Namespace: "runners"},
+				Resource: challenges.ResourceRef{APIVersion: "v1", Kind: "Pod", Namespace: "exam-rbac"},
+			},
+			wantErr: "check rbac: verb is required for rbac_can_i",
+		},
+		{
+			name: "invalid apiVersion empty version",
+			check: challenges.Check{
+				ID:       "rbac",
+				Type:     "rbac_can_i",
+				Verb:     "list",
+				Subject:  &challenges.SubjectRef{Kind: "ServiceAccount", Name: "ci-runner", Namespace: "runners"},
+				Resource: challenges.ResourceRef{APIVersion: "apps/", Kind: "Deployment", Namespace: "exam-rbac"},
+			},
+			wantErr: `check rbac: invalid resource apiVersion "apps/" for rbac_can_i`,
+		},
+		{
+			name: "invalid apiVersion parse error",
+			check: challenges.Check{
+				ID:       "rbac",
+				Type:     "rbac_can_i",
+				Verb:     "list",
+				Subject:  &challenges.SubjectRef{Kind: "ServiceAccount", Name: "ci-runner", Namespace: "runners"},
+				Resource: challenges.ResourceRef{APIVersion: "apps/v1/extra", Kind: "Deployment", Namespace: "exam-rbac"},
+			},
+			wantErr: `check rbac: invalid resource apiVersion "apps/v1/extra" for rbac_can_i`,
+		},
+		{
+			name: "namespaced kind without target namespace",
+			check: challenges.Check{
+				ID:       "rbac",
+				Type:     "rbac_can_i",
+				Verb:     "list",
+				Subject:  &challenges.SubjectRef{Kind: "ServiceAccount", Name: "ci-runner", Namespace: "runners"},
+				Resource: challenges.ResourceRef{APIVersion: "v1", Kind: "Pod"},
+			},
+			wantErr: "check rbac: rbac_can_i requires resource.namespace for namespaced resource v1/Pod",
+		},
+		{
+			name: "namespaced kind with whitespace target namespace",
+			check: challenges.Check{
+				ID:       "rbac",
+				Type:     "rbac_can_i",
+				Verb:     "list",
+				Subject:  &challenges.SubjectRef{Kind: "ServiceAccount", Name: "ci-runner", Namespace: "runners"},
+				Resource: challenges.ResourceRef{APIVersion: "v1", Kind: "Pod", Namespace: "   "},
+			},
+			wantErr: "check rbac: rbac_can_i requires resource.namespace for namespaced resource v1/Pod",
+		},
+		{
+			name: "cluster-scoped kind with target namespace",
+			check: challenges.Check{
+				ID:       "rbac",
+				Type:     "rbac_can_i",
+				Verb:     "get",
+				Subject:  &challenges.SubjectRef{Kind: "ServiceAccount", Name: "ci-runner", Namespace: "runners"},
+				Resource: challenges.ResourceRef{APIVersion: "v1", Kind: "Namespace", Namespace: "exam-rbac", Name: "exam-rbac"},
+			},
+			wantErr: "check rbac: rbac_can_i requires resource.namespace to be empty for cluster-scoped resource v1/Namespace",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			v, client := newFakeVerifier()
 			results, err := v.Verify(t.Context(), []challenges.Check{tc.check})
 			if err == nil || err.Error() != tc.wantErr || results != nil {
 				t.Errorf("got %+v, %v, want no results and error %q", results, err, tc.wantErr)

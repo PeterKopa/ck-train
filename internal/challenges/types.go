@@ -71,6 +71,8 @@ type Check struct {
 	TargetPort   int32             `yaml:"targetPort,omitempty" json:"targetPort,omitempty"`
 	MinAvailable int32             `yaml:"minAvailable,omitempty" json:"minAvailable,omitempty"`
 	Labels       map[string]string `yaml:"labels,omitempty" json:"labels,omitempty"`
+	Verb         string            `yaml:"verb,omitempty" json:"verb,omitempty"`
+	Subject      *SubjectRef       `yaml:"subject,omitempty" json:"subject,omitempty"`
 }
 
 type ResourceRef struct {
@@ -78,6 +80,51 @@ type ResourceRef struct {
 	Kind       string `yaml:"kind" json:"kind"`
 	Namespace  string `yaml:"namespace,omitempty" json:"namespace,omitempty"`
 	Name       string `yaml:"name" json:"name"`
+}
+
+type SubjectRef struct {
+	Kind      string `yaml:"kind" json:"kind"`
+	Name      string `yaml:"name" json:"name"`
+	Namespace string `yaml:"namespace,omitempty" json:"namespace,omitempty"`
+}
+
+func (check Check) ValidateRBACCanI() error {
+	if strings.TrimSpace(check.Resource.APIVersion) == "" {
+		return fmt.Errorf("check %s: resource apiVersion is required", check.ID)
+	}
+	if strings.TrimSpace(check.Resource.Kind) == "" {
+		return fmt.Errorf("check %s: resource kind is required for rbac_can_i", check.ID)
+	}
+	if strings.TrimSpace(check.Verb) == "" {
+		return fmt.Errorf("check %s: verb is required for rbac_can_i", check.ID)
+	}
+	if check.Subject == nil {
+		return fmt.Errorf("check %s: subject is required for rbac_can_i", check.ID)
+	}
+	switch check.Subject.Kind {
+	case "ServiceAccount", "User", "Group":
+	default:
+		return fmt.Errorf("check %s: rbac_can_i requires subject.kind ServiceAccount, User, or Group, got %q", check.ID, check.Subject.Kind)
+	}
+	if strings.TrimSpace(check.Subject.Name) == "" {
+		return fmt.Errorf("check %s: subject.name is required for rbac_can_i", check.ID)
+	}
+	switch check.Subject.Kind {
+	case "ServiceAccount":
+		if strings.TrimSpace(check.Subject.Namespace) == "" {
+			return fmt.Errorf("check %s: subject.namespace is required for rbac_can_i ServiceAccount", check.ID)
+		}
+	case "User":
+		if strings.TrimSpace(check.Subject.Namespace) != "" {
+			return fmt.Errorf("check %s: subject.namespace must be empty for rbac_can_i User", check.ID)
+		}
+	case "Group":
+		if strings.TrimSpace(check.Subject.Namespace) != "" {
+			return fmt.Errorf("check %s: subject.namespace must be empty for rbac_can_i Group", check.ID)
+		}
+	}
+
+	return nil
 }
 
 func (c Challenge) ResolvePath(relativePath string) (string, error) {

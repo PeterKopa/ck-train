@@ -161,6 +161,7 @@ Check types available in the current MVP:
 - `service_port`
 - `configmap_key_exists`
 - `secret_key_exists`
+- `rbac_can_i`
 
 These cover a wide range of standard CKA and CKAD tasks declaratively. The verifier engine can be extended with additional check types for more complex labs.
 
@@ -190,7 +191,7 @@ The current MVP already includes:
 
 ## Planned Next Steps
 
-1. More check types for RBAC, probes, ConfigMaps, Ingress, and troubleshooting.
+1. More check types for probes, ConfigMaps, Ingress, and troubleshooting.
 2. Multiple challenge sets for CKA and CKAD.
 3. An optional cluster adapter so that targets beyond kind can be supported later.
 4. Import and export of progress and custom challenge catalogues.

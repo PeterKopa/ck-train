@@ -230,8 +230,11 @@ commands and are not validated challenge dispatches.
 #### Verifier
 
 The verifier builds a `dynamic.Interface` plus a `RESTMapper` from the
-validated operation target snapshot. Each `Check` in a challenge is dispatched
-to a type-specific evaluator:
+validated operation target snapshot. For `rbac_can_i`, the verifier resolves the
+target through the `RESTMapper` and creates one `SubjectAccessReview` on the
+cluster-scoped `authorization.k8s.io/v1` resource; the API server computes the
+decision, so the verifier reads no Role or binding objects. Each `Check` in a
+challenge is dispatched to a type-specific evaluator:
 
 | Check type | What is evaluated |
 |------------|-------------------|
@@ -243,6 +246,7 @@ to a type-specific evaluator:
 | `service_port` | A Service exposes a specific port (and optional target port) |
 | `configmap_key_exists` | A ConfigMap contains a named key in `data` or `binaryData` |
 | `secret_key_exists` | A Secret contains a named key in `data` |
+| `rbac_can_i` | A SubjectAccessReview allows the subject to perform the verb on the resource |
 
 Each result carries the canonical base check message from the challenge:
 English for multilingual packages and the original message for single-language

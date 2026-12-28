@@ -666,6 +666,490 @@ func TestLoadDirPodReady(t *testing.T) {
 	}
 }
 
+func TestLoadDirRBACCanI(t *testing.T) {
+	t.Parallel()
+
+	const challengeTemplate = `apiVersion: cktrain.dev/v1alpha1
+kind: Challenge
+metadata:
+  id: rbac-can-i
+  title: RBAC Can I
+  titleI18n:
+    de: RBAC Can I
+    en: RBAC Can I
+spec:
+  cluster: kind
+  summary: summary
+  summaryI18n:
+    de: Zusammenfassung
+    en: Summary
+  instructions:
+    - step
+  instructionsI18n:
+    de: [Schritt]
+    en: [Step]
+  setup:
+    apply: []
+  reset:
+    delete: []
+  hints: []
+  solution:
+    file: solution/solution.yaml
+  checks:
+`
+
+	tests := []struct {
+		name         string
+		check        string
+		wantErr      string
+		wantVerb     string
+		wantSubject  *SubjectRef
+		wantResource ResourceRef
+		wantMessage  string
+	}{
+		{
+			name: "service account namespaced target without resource name",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: The ci-runner ServiceAccount can list Pods in exam-rbac.}
+      verb: list
+      subject:
+        kind: ServiceAccount
+        name: ci-runner
+        namespace: runners
+      resource:
+        apiVersion: v1
+        kind: Pod
+        namespace: exam-rbac
+`,
+			wantVerb:     "list",
+			wantSubject:  &SubjectRef{Kind: "ServiceAccount", Name: "ci-runner", Namespace: "runners"},
+			wantResource: ResourceRef{APIVersion: "v1", Kind: "Pod", Namespace: "exam-rbac"},
+			wantMessage:  "The ci-runner ServiceAccount can list Pods in exam-rbac.",
+		},
+		{
+			name: "user without subject namespace with named deployment target",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: The user alice can get Deployments in exam-rbac.}
+      verb: get
+      subject:
+        kind: User
+        name: alice
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: exam-rbac
+        name: web
+`,
+			wantVerb:     "get",
+			wantSubject:  &SubjectRef{Kind: "User", Name: "alice"},
+			wantResource: ResourceRef{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "exam-rbac", Name: "web"},
+			wantMessage:  "The user alice can get Deployments in exam-rbac.",
+		},
+		{
+			name: "group with empty subject namespace and cluster scoped target",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: The group exam-team can get Namespaces.}
+      verb: get
+      subject:
+        kind: Group
+        name: exam-team
+        namespace: ""
+      resource:
+        apiVersion: v1
+        kind: Namespace
+        name: exam-rbac
+`,
+			wantVerb:     "get",
+			wantSubject:  &SubjectRef{Kind: "Group", Name: "exam-team"},
+			wantResource: ResourceRef{APIVersion: "v1", Kind: "Namespace", Name: "exam-rbac"},
+			wantMessage:  "The group exam-team can get Namespaces.",
+		},
+		{
+			name: "blank resource apiVersion rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      verb: list
+      subject:
+        kind: ServiceAccount
+        name: ci-runner
+        namespace: runners
+      resource:
+        kind: Pod
+        namespace: exam-rbac
+`,
+			wantErr: "check c1: resource apiVersion is required",
+		},
+		{
+			name: "whitespace resource apiVersion rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      verb: list
+      subject:
+        kind: ServiceAccount
+        name: ci-runner
+        namespace: runners
+      resource:
+        apiVersion: "   "
+        kind: Pod
+        namespace: exam-rbac
+`,
+			wantErr: "check c1: resource apiVersion is required",
+		},
+		{
+			name: "blank resource kind rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      verb: list
+      subject:
+        kind: ServiceAccount
+        name: ci-runner
+        namespace: runners
+      resource:
+        apiVersion: v1
+        namespace: exam-rbac
+`,
+			wantErr: "check c1: resource kind is required for rbac_can_i",
+		},
+		{
+			name: "whitespace resource kind rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      verb: list
+      subject:
+        kind: ServiceAccount
+        name: ci-runner
+        namespace: runners
+      resource:
+        apiVersion: v1
+        kind: "   "
+        namespace: exam-rbac
+`,
+			wantErr: "check c1: resource kind is required for rbac_can_i",
+		},
+		{
+			name: "missing verb rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      subject:
+        kind: ServiceAccount
+        name: ci-runner
+        namespace: runners
+      resource:
+        apiVersion: v1
+        kind: Pod
+        namespace: exam-rbac
+`,
+			wantErr: "check c1: verb is required for rbac_can_i",
+		},
+		{
+			name: "whitespace verb rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      verb: "   "
+      subject:
+        kind: ServiceAccount
+        name: ci-runner
+        namespace: runners
+      resource:
+        apiVersion: v1
+        kind: Pod
+        namespace: exam-rbac
+`,
+			wantErr: "check c1: verb is required for rbac_can_i",
+		},
+		{
+			name: "missing subject rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      verb: list
+      resource:
+        apiVersion: v1
+        kind: Pod
+        namespace: exam-rbac
+`,
+			wantErr: "check c1: subject is required for rbac_can_i",
+		},
+		{
+			name: "empty subject kind rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      verb: list
+      subject:
+        kind: ""
+        name: ci-runner
+        namespace: runners
+      resource:
+        apiVersion: v1
+        kind: Pod
+        namespace: exam-rbac
+`,
+			wantErr: `check c1: rbac_can_i requires subject.kind ServiceAccount, User, or Group, got ""`,
+		},
+		{
+			name: "wrong case subject kind rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      verb: list
+      subject:
+        kind: serviceaccount
+        name: ci-runner
+        namespace: runners
+      resource:
+        apiVersion: v1
+        kind: Pod
+        namespace: exam-rbac
+`,
+			wantErr: `check c1: rbac_can_i requires subject.kind ServiceAccount, User, or Group, got "serviceaccount"`,
+		},
+		{
+			name: "unsupported subject kind rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      verb: list
+      subject:
+        kind: GroupAdmin
+        name: exam-team
+      resource:
+        apiVersion: v1
+        kind: Pod
+        namespace: exam-rbac
+`,
+			wantErr: `check c1: rbac_can_i requires subject.kind ServiceAccount, User, or Group, got "GroupAdmin"`,
+		},
+		{
+			name: "blank subject name rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      verb: list
+      subject:
+        kind: ServiceAccount
+        name: ""
+        namespace: runners
+      resource:
+        apiVersion: v1
+        kind: Pod
+        namespace: exam-rbac
+`,
+			wantErr: "check c1: subject.name is required for rbac_can_i",
+		},
+		{
+			name: "whitespace subject name rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      verb: list
+      subject:
+        kind: ServiceAccount
+        name: "   "
+        namespace: runners
+      resource:
+        apiVersion: v1
+        kind: Pod
+        namespace: exam-rbac
+`,
+			wantErr: "check c1: subject.name is required for rbac_can_i",
+		},
+		{
+			name: "missing service account namespace rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      verb: list
+      subject:
+        kind: ServiceAccount
+        name: ci-runner
+      resource:
+        apiVersion: v1
+        kind: Pod
+        namespace: exam-rbac
+`,
+			wantErr: "check c1: subject.namespace is required for rbac_can_i ServiceAccount",
+		},
+		{
+			name: "whitespace service account namespace rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      verb: list
+      subject:
+        kind: ServiceAccount
+        name: ci-runner
+        namespace: "   "
+      resource:
+        apiVersion: v1
+        kind: Pod
+        namespace: exam-rbac
+`,
+			wantErr: "check c1: subject.namespace is required for rbac_can_i ServiceAccount",
+		},
+		{
+			name: "populated user namespace rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      verb: get
+      subject:
+        kind: User
+        name: alice
+        namespace: exam-rbac
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: exam-rbac
+        name: web
+`,
+			wantErr: "check c1: subject.namespace must be empty for rbac_can_i User",
+		},
+		{
+			name: "whitespace user namespace accepted",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: The user alice can get Deployments in exam-rbac.}
+      verb: get
+      subject:
+        kind: User
+        name: alice
+        namespace: "   "
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: exam-rbac
+        name: web
+`,
+			wantVerb:     "get",
+			wantSubject:  &SubjectRef{Kind: "User", Name: "alice", Namespace: "   "},
+			wantResource: ResourceRef{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "exam-rbac", Name: "web"},
+			wantMessage:  "The user alice can get Deployments in exam-rbac.",
+		},
+		{
+			name: "populated group namespace rejected",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: Message}
+      verb: get
+      subject:
+        kind: Group
+        name: exam-team
+        namespace: exam-rbac
+      resource:
+        apiVersion: v1
+        kind: Namespace
+        name: exam-rbac
+`,
+			wantErr: "check c1: subject.namespace must be empty for rbac_can_i Group",
+		},
+		{
+			name: "whitespace group namespace accepted",
+			check: `    - id: c1
+      type: rbac_can_i
+      messageI18n: {de: Meldung, en: The group exam-team can get Namespaces.}
+      verb: get
+      subject:
+        kind: Group
+        name: exam-team
+        namespace: "   "
+      resource:
+        apiVersion: v1
+        kind: Namespace
+        name: exam-rbac
+`,
+			wantVerb:     "get",
+			wantSubject:  &SubjectRef{Kind: "Group", Name: "exam-team", Namespace: "   "},
+			wantResource: ResourceRef{APIVersion: "v1", Kind: "Namespace", Name: "exam-rbac"},
+			wantMessage:  "The group exam-team can get Namespaces.",
+		},
+		{
+			name: "other check type missing resource name rejected",
+			check: `    - id: c1
+      type: resource_exists
+      messageI18n: {de: Meldung, en: Message}
+      resource:
+        apiVersion: v1
+        kind: Namespace
+`,
+			wantErr: "check c1: resource kind and name are required",
+		},
+		{
+			name: "unknown type rejected",
+			check: `    - id: c1
+      type: totally_unknown
+      messageI18n: {de: Meldung, en: Message}
+      resource:
+        apiVersion: v1
+        kind: Namespace
+        name: default
+`,
+			wantErr: `check c1: unsupported type "totally_unknown"`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			dir := filepath.Join(root, "rbac-can-i")
+			if err := os.MkdirAll(filepath.Join(dir, "solution"), 0o750); err != nil {
+				t.Fatalf("mkdir challenge dir: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "solution", "solution.yaml"), []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: default\n"), 0o600); err != nil {
+				t.Fatalf("write solution: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "challenge.yaml"), []byte(challengeTemplate+tc.check), 0o600); err != nil {
+				t.Fatalf("write challenge yaml: %v", err)
+			}
+
+			registry, err := LoadDir(root)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("load challenge: %v", err)
+			}
+			challenge, ok := registry.Get("rbac-can-i")
+			if !ok {
+				t.Fatal("expected challenge to be loaded")
+			}
+			if len(challenge.Spec.Checks) != 1 {
+				t.Fatalf("expected 1 check, got %d", len(challenge.Spec.Checks))
+			}
+			check := challenge.Spec.Checks[0]
+			if check.ID != "c1" || check.Type != "rbac_can_i" {
+				t.Fatalf("expected (c1, rbac_can_i), got (%q, %q)", check.ID, check.Type)
+			}
+			if check.Verb != tc.wantVerb {
+				t.Fatalf("expected verb %q, got %q", tc.wantVerb, check.Verb)
+			}
+			if check.Subject == nil || *check.Subject != *tc.wantSubject {
+				t.Fatalf("expected subject %+v, got %+v", tc.wantSubject, check.Subject)
+			}
+			if check.Resource != tc.wantResource {
+				t.Fatalf("expected resource %+v, got %+v", tc.wantResource, check.Resource)
+			}
+			if check.Message != tc.wantMessage || check.MessageI18n["en"] != tc.wantMessage {
+				t.Fatalf("expected message %q, got %q (en %q)", tc.wantMessage, check.Message, check.MessageI18n["en"])
+			}
+		})
+	}
+}
+
 func TestLoadDirValidatesSchemaIdentityFields(t *testing.T) {
 	t.Parallel()
 

@@ -175,6 +175,9 @@ func validateCheck(check Check, seenIDs map[string]struct{}) error {
 	if check.Resource.APIVersion == "" {
 		return fmt.Errorf("check %s: resource apiVersion is required", check.ID)
 	}
+	if check.Type == "rbac_can_i" {
+		return check.ValidateRBACCanI()
+	}
 	if check.Resource.Kind == "" || check.Resource.Name == "" {
 		return fmt.Errorf("check %s: resource kind and name are required", check.ID)
 	}
