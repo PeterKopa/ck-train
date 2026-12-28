@@ -64,6 +64,7 @@ type Check struct {
 	Resource     ResourceRef       `yaml:"resource" json:"resource"`
 	Field        string            `yaml:"field,omitempty" json:"field,omitempty"`
 	Value        any               `yaml:"value,omitempty" json:"value,omitempty"`
+	Key          string            `yaml:"key,omitempty" json:"key,omitempty"`
 	Container    string            `yaml:"container,omitempty" json:"container,omitempty"`
 	Port         int32             `yaml:"port,omitempty" json:"port,omitempty"`
 	TargetPort   int32             `yaml:"targetPort,omitempty" json:"targetPort,omitempty"`

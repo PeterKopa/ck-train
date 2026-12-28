@@ -158,9 +158,42 @@ func (v *Verifier) evaluate(ctx context.Context, check challenges.Check) (bool, 
 		}
 
 		return true, "", nil
+	case "configmap_key_exists":
+		return v.evaluateDataKey(ctx, check, "ConfigMap")
+	case "secret_key_exists":
+		return v.evaluateDataKey(ctx, check, "Secret")
 	default:
 		return false, "", fmt.Errorf("unsupported check type %q", check.Type)
 	}
+}
+
+func (v *Verifier) evaluateDataKey(ctx context.Context, check challenges.Check, expectedKind string) (bool, string, error) {
+	if check.Resource.APIVersion != "v1" || check.Resource.Kind != expectedKind {
+		return false, "", fmt.Errorf("check %s: %s requires resource v1/%s, got %s/%s", check.ID, check.Type, expectedKind, check.Resource.APIVersion, check.Resource.Kind)
+	}
+
+	obj, exists, err := v.fetch(ctx, check.Resource)
+	if err != nil {
+		return false, "", err
+	}
+	if !exists {
+		return false, fmt.Sprintf("%s/%s fehlt", check.Resource.Kind, check.Resource.Name), nil
+	}
+
+	present := false
+	if entries, ok := obj.Object["data"].(map[string]any); ok {
+		_, present = entries[check.Key]
+	}
+	if !present && expectedKind == "ConfigMap" {
+		if entries, ok := obj.Object["binaryData"].(map[string]any); ok {
+			_, present = entries[check.Key]
+		}
+	}
+	if !present {
+		return false, fmt.Sprintf("Schlüssel %q in %s/%s nicht gefunden", check.Key, check.Resource.Kind, check.Resource.Name), nil
+	}
+
+	return true, "", nil
 }
 
 func (v *Verifier) fetch(ctx context.Context, ref challenges.ResourceRef) (*unstructured.Unstructured, bool, error) {

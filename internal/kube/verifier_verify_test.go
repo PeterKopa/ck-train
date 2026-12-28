@@ -35,6 +35,8 @@ func newFakeVerifier(objects ...runtime.Object) (*Verifier, *fake.FakeDynamicCli
 	apps := schema.GroupVersion{Group: "apps", Version: "v1"}
 	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{core, apps})
 	mapper.Add(core.WithKind("Namespace"), meta.RESTScopeRoot)
+	mapper.Add(core.WithKind("ConfigMap"), meta.RESTScopeNamespace)
+	mapper.Add(core.WithKind("Secret"), meta.RESTScopeNamespace)
 	mapper.Add(core.WithKind("Service"), meta.RESTScopeNamespace)
 	mapper.Add(apps.WithKind("Deployment"), meta.RESTScopeNamespace)
 
@@ -198,6 +200,182 @@ func verifyMismatch(t *testing.T, v *Verifier, check challenges.Check, detail st
 	}
 }
 
+func configMapFixture(data, binaryData map[string]any) *unstructured.Unstructured {
+	object := map[string]any{
+		"apiVersion": "v1", "kind": "ConfigMap",
+		"metadata": map[string]any{"name": "web", "namespace": "exam-basic"},
+	}
+	if data != nil {
+		object["data"] = data
+	}
+	if binaryData != nil {
+		object["binaryData"] = binaryData
+	}
+	return &unstructured.Unstructured{Object: object}
+}
+
+func secretFixture(data, binaryData map[string]any) *unstructured.Unstructured {
+	object := map[string]any{
+		"apiVersion": "v1", "kind": "Secret",
+		"metadata": map[string]any{"name": "web", "namespace": "exam-basic"},
+	}
+	if data != nil {
+		object["data"] = data
+	}
+	if binaryData != nil {
+		object["binaryData"] = binaryData
+	}
+	return &unstructured.Unstructured{Object: object}
+}
+
+func TestVerifyKeyPresence(t *testing.T) {
+	t.Parallel()
+	configMap := challenges.ResourceRef{APIVersion: "v1", Kind: "ConfigMap", Namespace: "exam-basic", Name: "web"}
+	secretRef := challenges.ResourceRef{APIVersion: "v1", Kind: "Secret", Namespace: "exam-basic", Name: "web"}
+	missingConfigMap := `Schlüssel "app.conf" in ConfigMap/web nicht gefunden`
+	missingSecret := `Schlüssel "app.conf" in Secret/web nicht gefunden` //nolint:gosec // expected verifier detail for a missing key, not a credential.
+
+	for _, tc := range []struct {
+		name   string
+		check  challenges.Check
+		object *unstructured.Unstructured
+		passed bool
+		detail string
+	}{
+		{
+			name:   "configmap key in data",
+			check:  challenges.Check{ID: "key", Type: "configmap_key_exists", Resource: configMap, Key: "app.conf"},
+			object: configMapFixture(map[string]any{"app.conf": "server_name localhost"}, nil),
+			passed: true,
+		},
+		{
+			name:   "configmap key with empty value",
+			check:  challenges.Check{ID: "key", Type: "configmap_key_exists", Resource: configMap, Key: "app.conf"},
+			object: configMapFixture(map[string]any{"app.conf": ""}, nil),
+			passed: true,
+		},
+		{
+			name:   "configmap missing key",
+			check:  challenges.Check{ID: "key", Type: "configmap_key_exists", Resource: configMap, Key: "app.conf"},
+			object: configMapFixture(map[string]any{"other": "value"}, nil),
+			detail: missingConfigMap,
+		},
+		{
+			name:   "configmap without data maps",
+			check:  challenges.Check{ID: "key", Type: "configmap_key_exists", Resource: configMap, Key: "app.conf"},
+			object: configMapFixture(nil, nil),
+			detail: missingConfigMap,
+		},
+		{
+			name:   "configmap key in binaryData",
+			check:  challenges.Check{ID: "key", Type: "configmap_key_exists", Resource: configMap, Key: "app.conf"},
+			object: configMapFixture(nil, map[string]any{"app.conf": "c2VydmVyX25hbWUgbG9jYWxob3N0"}),
+			passed: true,
+		},
+		{
+			name:   "configmap empty key in binaryData ignores value",
+			check:  challenges.Check{ID: "key", Type: "configmap_key_exists", Resource: configMap, Key: "app.conf", Value: "different"},
+			object: configMapFixture(nil, map[string]any{"app.conf": ""}),
+			passed: true,
+		},
+		{
+			name:   "configmap key in binaryData with unrelated data",
+			check:  challenges.Check{ID: "key", Type: "configmap_key_exists", Resource: configMap, Key: "app.conf"},
+			object: configMapFixture(map[string]any{"other": "value"}, map[string]any{"app.conf": "c2VydmVyX25hbWUgbG9jYWxob3N0"}),
+			passed: true,
+		},
+		{
+			name:   "configmap unrelated key in binaryData",
+			check:  challenges.Check{ID: "key", Type: "configmap_key_exists", Resource: configMap, Key: "app.conf"},
+			object: configMapFixture(nil, map[string]any{"other": "dmFsdWU="}),
+			detail: missingConfigMap,
+		},
+		{
+			name:   "secret key in data",
+			check:  challenges.Check{ID: "key", Type: "secret_key_exists", Resource: secretRef, Key: "app.conf"},
+			object: secretFixture(map[string]any{"app.conf": "c2VydmVyX25hbWUgbG9jYWxob3N0"}, nil),
+			passed: true,
+		},
+		{
+			name:   "secret key with empty value",
+			check:  challenges.Check{ID: "key", Type: "secret_key_exists", Resource: secretRef, Key: "app.conf"},
+			object: secretFixture(map[string]any{"app.conf": ""}, nil),
+			passed: true,
+		},
+		{
+			name:   "secret missing key",
+			check:  challenges.Check{ID: "key", Type: "secret_key_exists", Resource: secretRef, Key: "app.conf"},
+			object: secretFixture(map[string]any{"other": "dmFsdWU="}, nil),
+			detail: missingSecret,
+		},
+		{
+			name:   "secret without data map",
+			check:  challenges.Check{ID: "key", Type: "secret_key_exists", Resource: secretRef, Key: "app.conf"},
+			object: secretFixture(nil, nil),
+			detail: missingSecret,
+		},
+		{
+			name:   "secret key in binaryData ignored",
+			check:  challenges.Check{ID: "key", Type: "secret_key_exists", Resource: secretRef, Key: "app.conf"},
+			object: secretFixture(nil, map[string]any{"app.conf": "c2VydmVyX25hbWUgbG9jYWxob3N0"}),
+			detail: missingSecret,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, _ := newFakeVerifier(tc.object)
+			results, err := v.Verify(t.Context(), []challenges.Check{tc.check})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := Result{ID: tc.check.ID, Type: tc.check.Type, Passed: tc.passed, Detail: tc.detail}
+			if len(results) != 1 || results[0] != want {
+				t.Errorf("got %+v, want %+v", results, want)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name    string
+		check   challenges.Check
+		objects []runtime.Object
+		wantErr string
+	}{
+		{
+			name:    "configmap check against secret",
+			check:   challenges.Check{ID: "key", Type: "configmap_key_exists", Resource: secretRef, Key: "app.conf"},
+			objects: []runtime.Object{secretFixture(map[string]any{"app.conf": "c2VydmVyX25hbWUgbG9jYWxob3N0"}, nil)},
+			wantErr: "check key: configmap_key_exists requires resource v1/ConfigMap, got v1/Secret",
+		},
+		{
+			name:    "secret check against configmap",
+			check:   challenges.Check{ID: "key", Type: "secret_key_exists", Resource: configMap, Key: "app.conf"},
+			objects: []runtime.Object{configMapFixture(map[string]any{"app.conf": "server_name localhost"}, nil)},
+			wantErr: "check key: secret_key_exists requires resource v1/Secret, got v1/ConfigMap",
+		},
+		{
+			name:    "configmap check with non-core api version",
+			check:   challenges.Check{ID: "key", Type: "configmap_key_exists", Resource: challenges.ResourceRef{APIVersion: "apps/v1", Kind: "ConfigMap", Namespace: "exam-basic", Name: "web"}, Key: "app.conf"},
+			wantErr: "check key: configmap_key_exists requires resource v1/ConfigMap, got apps/v1/ConfigMap",
+		},
+		{
+			name:    "secret check with non-core api version",
+			check:   challenges.Check{ID: "key", Type: "secret_key_exists", Resource: challenges.ResourceRef{APIVersion: "apps/v1", Kind: "Secret", Namespace: "exam-basic", Name: "web"}, Key: "app.conf"},
+			wantErr: "check key: secret_key_exists requires resource v1/Secret, got apps/v1/Secret",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, client := newFakeVerifier(tc.objects...)
+			results, err := v.Verify(t.Context(), []challenges.Check{tc.check})
+			if err == nil || err.Error() != tc.wantErr || results != nil {
+				t.Errorf("got %+v, %v, want no results and error %q", results, err, tc.wantErr)
+			}
+			if actions := client.Actions(); len(actions) != 0 {
+				t.Errorf("got %d fake client actions, want none", len(actions))
+			}
+		})
+	}
+}
+
 func TestVerifyResourceErrors(t *testing.T) {
 	t.Parallel()
 	namespace := challenges.Check{
@@ -206,12 +384,16 @@ func TestVerifyResourceErrors(t *testing.T) {
 	}
 	deployment := challenges.ResourceRef{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "exam-basic", Name: "web"}
 	service := challenges.ResourceRef{APIVersion: "v1", Kind: "Service", Namespace: "exam-basic", Name: "web"}
+	configMap := challenges.ResourceRef{APIVersion: "v1", Kind: "ConfigMap", Namespace: "exam-basic", Name: "web"}
+	secretRef := challenges.ResourceRef{APIVersion: "v1", Kind: "Secret", Namespace: "exam-basic", Name: "web"}
 	for _, check := range []challenges.Check{
 		{Type: "resource_exists", Resource: deployment},
 		{Type: "field_equals", Resource: deployment, Field: "spec.replicas", Value: 3},
 		{Type: "container_image", Resource: deployment, Container: "web", Value: "nginx:1.27"},
 		{Type: "deployment_available", Resource: deployment, MinAvailable: 3},
 		{Type: "service_port", Resource: service, Port: 80, TargetPort: 80},
+		{Type: "configmap_key_exists", Resource: configMap, Key: "app.conf"},
+		{Type: "secret_key_exists", Resource: secretRef, Key: "app.conf"},
 	} {
 		t.Run(check.Type+"/not found", func(t *testing.T) {
 			v, _ := newFakeVerifier(namespaceFixture())

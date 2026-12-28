@@ -305,6 +305,7 @@
         .replace(/^([^ ]+\/.+) fehlt$/, '$1 is missing')
         .replace(/^Feld (.+) nicht gefunden$/, 'Field $1 was not found')
         .replace(/^Container (.+) nicht gefunden$/, 'Container $1 was not found')
+        .replace(/^Schlüssel "(.+)" in (.+) nicht gefunden$/, 'Key "$1" in $2 was not found')
         .replace(/^erwartet (.+), gefunden (.*)$/, 'Expected $1, found $2')
         .replace(/^verfuegbare Replikate: (\d+), erwartet mindestens (\d+)$/, 'Available replicas: $1, expected at least $2')
         .replace(/^kein passender Service-Port (\d+) -> (\d+) gefunden$/, 'No matching Service port $1 → $2');
