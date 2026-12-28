@@ -1875,6 +1875,14 @@ func executeExample(ctx context.Context, opts Options, deps suiteDeps, target *s
 		CaptureLimits:        opts.CaptureLimits,
 		MediaBudget:          deps.mediaBudget,
 	}
+	if spec.Channel == "GUI" {
+		localized := localizedGUIChallenge(fixture.Prepared.Challenge, guiLocale)
+		env.ExpectedChecks = localized.Checks
+		env.ChallengeTitle = localized.Title
+		env.ChallengeSummary = localized.Summary
+		env.Instructions = localized.Instructions
+		env.HintTitles = localized.HintTitles
+	}
 	adapter, err := channelFactory(env)
 	if err != nil || adapter == nil {
 		report.Errors = appendReportError(report.Errors, "channel_setup_failed")

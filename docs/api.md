@@ -100,7 +100,8 @@ origin check rejects the request.
 
 Select **DE** or **EN** on the challenge list or on a challenge page, or visit
 `/challenges?lang=de` or `/challenges/basic-workload?lang=en`.
-The server chooses the first enabled language in this order.
+The server negotiates the request language as the first enabled language in
+this order:
 
 1. An explicit `lang` query value.
 2. The `cktrain_lang` cookie.
@@ -108,6 +109,13 @@ The server chooses the first enabled language in this order.
    Regional tags such as `de-AT` select their base language.
 4. `CKTRAIN_DEFAULT_LOCALE`.
 5. English.
+
+For each challenge display field, the server selects the negotiated locale
+entry, then `en`, from the translation map. For single-language packages, the
+`en` entry contains the original wording, which is not necessarily English. An
+unsupported `lang` query value does not force English: an enabled cookie, an
+accepted browser language or the configured default can still determine the
+selected locale.
 
 The application supports German and English. Go callers can restrict
 `Config.EnabledLocales` to English. English is always enabled.
@@ -120,11 +128,15 @@ unsupported choice leaves the cookie unchanged. Localized responses use
 
 Switching reloads the same page. This opens a fresh terminal on a detail
 page, removes temporary terminal files and preserves the challenge ID,
-manifests and stored progress. Saved
-check messages are translated by check ID for display. Low-level verifier
-diagnostics and command output retain their original wording in the API
-responses. For display, the English UI additionally translates the known
-verifier diagnostics and German cluster messages client-side, and the
+manifests and stored progress. New verification records store the canonical
+base message — English for multilingual packages and the original message for
+single-language packages; the server persists the raw result before localizing
+the API response, and challenge pages localize saved results by check ID when
+they render. If the challenge no longer defines a saved result's check ID, the
+page displays the stored message. Existing progress files need no migration.
+Low-level verifier diagnostics and command output retain their original wording
+in the API responses. For display, the English UI additionally translates the
+known verifier diagnostics and German cluster messages client-side, and the
 German UI translates the English cluster reachability message
 client-side.
 
@@ -243,9 +255,13 @@ POST /api/challenges/{id}/verify
 | `solved` | bool | Whether all checks passed |
 | `id` | string | Check ID from `challenge.yaml` |
 | `type` | string | Check type (see [Check Types](challenge-format.md#check-types)) |
-| `message` | string | Human-readable description |
+| `message` | string | Human-readable description from the check's `messageI18n`, using the negotiated locale and then `en` |
 | `passed` | bool | Whether the check succeeded |
 | `detail` | string | Optional failure reason |
+
+The response localizes `message`; the progress record stores the canonical base
+message (English for multilingual packages, the original message for
+single-language packages).
 
 **Response — error**
 
@@ -285,6 +301,13 @@ GET /api/challenges/{id}/hints/{level}
   "content": "## Namespace und Deployment\n...Markdown content..."
 }
 ```
+
+Hint titles and Markdown content are selected from translation maps populated
+at load time. Single-language hint files are read during loading; subsequent
+file edits, removal or unreadable files do not affect the loaded hint response
+or trigger a request-time `500`. A whitespace-only body produces empty content.
+Response fields, level validation, missing-hint handling and progress recording
+are unchanged; progress failures return `500 progress update failed`.
 
 `403` is returned when the request does not present a trusted same-origin
 `Origin` or `Referer` header. `GET` is required; other methods, including
@@ -328,9 +351,9 @@ GET /api/challenges/{id}/solution
 }
 ```
 
-The optional `explanation` field holds the localized solution explanation
-and is included only when the challenge defines one (using the standard
-locale fallback order).
+The response includes `explanation` only when `explanationI18n` supplies
+non-blank text in the negotiated locale or `en`, in that order. The manifest
+stays file-backed.
 
 `403` is returned when the request does not present a trusted same-origin
 `Origin` or `Referer` header. `GET` is required; other methods, including

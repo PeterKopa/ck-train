@@ -315,6 +315,9 @@ func planFixture(opts fixtureOptions) (*fixturePlan, error) {
 
 	seenHints := make(map[string]struct{})
 	for index, hint := range sourceChallenge.Spec.Hints {
+		if hint.File == "" {
+			continue
+		}
 		_, relSlash, err := safeResolveChallengeFile(challengeDir, hint.File)
 		if err != nil {
 			return nil, fmt.Errorf("spec.hints[%d].file: %w", index, err)

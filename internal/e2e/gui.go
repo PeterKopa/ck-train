@@ -29,6 +29,7 @@ const (
 	guiVerifyTimeout         = 20 * time.Second
 	guiBrowserStartupTimeout = 15 * time.Second
 	guiPollInterval          = 25 * time.Millisecond
+	guiLocale                = "de"
 )
 
 type guiChannelOptions struct{}
@@ -441,7 +442,7 @@ func (g *guiChannel) Start(parent context.Context, env channelEnv) error {
 			return err
 		}
 		// Keep the playability assertions and media allowlist independent of host language.
-		_, err := browserCall(channelCtx, network.SetCookie, network.SetCookieParams{URL: expectedURL, Path: "/", Name: "cktrain_lang", Value: "de"})
+		_, err := browserCall(channelCtx, network.SetCookie, network.SetCookieParams{URL: expectedURL, Path: "/", Name: "cktrain_lang", Value: guiLocale})
 		return err
 	}); err != nil {
 		_ = g.Close(context.Background())
@@ -688,6 +689,48 @@ func parseCommandArgv(argv []string) ([]string, map[string]string) {
 		}
 	}
 	return positionals, flags
+}
+
+type guiLocalizedChallenge struct {
+	Title        string
+	Summary      string
+	Instructions []string
+	HintTitles   []string
+	Checks       []challenges.Check
+}
+
+func guiLocalizedText(locale string, translations challenges.LocalizedText) string {
+	for _, key := range []string{locale, "en"} {
+		if value := translations[key]; strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func localizedGUIChallenge(challenge challenges.Challenge, locale string) guiLocalizedChallenge {
+	var instructions []string
+	for _, key := range []string{locale, "en"} {
+		if steps := challenge.Spec.InstructionsI18n[key]; len(steps) > 0 {
+			instructions = append([]string(nil), steps...)
+			break
+		}
+	}
+	hintTitles := make([]string, 0, len(challenge.Spec.Hints))
+	for _, hint := range challenge.Spec.Hints {
+		hintTitles = append(hintTitles, guiLocalizedText(locale, hint.TitleI18n))
+	}
+	checks := append([]challenges.Check(nil), challenge.Spec.Checks...)
+	for index := range checks {
+		checks[index].Message = guiLocalizedText(locale, checks[index].MessageI18n)
+	}
+	return guiLocalizedChallenge{
+		Title:        guiLocalizedText(locale, challenge.Metadata.TitleI18n),
+		Summary:      guiLocalizedText(locale, challenge.Spec.SummaryI18n),
+		Instructions: instructions,
+		HintTitles:   hintTitles,
+		Checks:       checks,
+	}
 }
 
 func buildMediaGuard(expectedURL string, env channelEnv) *mediaGuard {

@@ -564,6 +564,171 @@ func TestLoadDirValidatesSchemaIdentityFields(t *testing.T) {
 	}
 }
 
+func TestLoadDirLegacyValidationErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{
+			name:    "missing title",
+			content: strings.Replace(legacyYAML, "  title: Übung\n", "", 1),
+			want:    "metadata.title is required",
+		},
+		{
+			name:    "missing hint file",
+			content: strings.Replace(legacyYAML, "      file: hint.md\n", "", 1),
+			want:    "spec.hints[0].file: path must not be empty",
+		},
+		{
+			name:    "nonexistent hint file",
+			content: strings.Replace(legacyYAML, "      file: hint.md\n", "      file: missing.md\n", 1),
+			want:    `spec.hints[0].file: resolve path "missing.md"`,
+		},
+		{
+			name:    "missing check message",
+			content: strings.Replace(legacyYAML, "      message: Vorhanden\n", "", 1),
+			want:    "check exists: message is required",
+		},
+		{
+			name: "missing title precedes missing hint file",
+			content: strings.Replace(
+				strings.Replace(legacyYAML, "  title: Übung\n", "", 1),
+				"      file: hint.md\n", "", 1,
+			),
+			want: "metadata.title is required",
+		},
+		{
+			name: "missing hint file precedes missing check message",
+			content: strings.Replace(
+				strings.Replace(legacyYAML, "      file: hint.md\n", "", 1),
+				"      message: Vorhanden\n", "", 1,
+			),
+			want: "spec.hints[0].file",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := LoadDir(writeLocaleFixture(t, tc.content)); err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "challenge.yaml") {
+				t.Fatalf("want %s in validation error, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestLoadDirLegacyHintFileContent(t *testing.T) {
+	t.Parallel()
+	root := writeLocaleFixture(t, legacyYAML)
+	reg, err := LoadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, ok := reg.Get("demo")
+	if !ok {
+		t.Fatal("expected demo challenge")
+	}
+	if c.Spec.Hints[0].body != "" {
+		t.Fatalf("legacy hint derived body = %q", c.Spec.Hints[0].body)
+	}
+	hint, body, err := c.HintContent(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != "Prüfe zuerst den Namespace.\n" {
+		t.Fatalf("hint body = %q", body)
+	}
+	if hint.Title != "Tipp" || hint.TextI18n["en"] != body {
+		t.Fatalf("hint = %+v", hint)
+	}
+	const updated = "Updated hint body.\n"
+	if err := os.WriteFile(filepath.Join(root, "demo", "hint.md"), []byte(updated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, body, err = c.HintContent(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != updated {
+		t.Fatalf("hint body after file update = %q, want %q", body, updated)
+	}
+}
+
+func TestLoadDirLegacyHintInvalidPath(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		file    string
+		outside bool
+		want    string
+	}{
+		{
+			name: "absolute path",
+			file: "/etc/passwd",
+			want: `spec.hints[0].file: path "/etc/passwd" must be relative to the challenge directory`,
+		},
+		{
+			name:    "escaping path",
+			file:    "../outside.md",
+			outside: true,
+			want:    `spec.hints[0].file: path "../outside.md" escapes the challenge directory`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			content := strings.Replace(legacyYAML, "file: hint.md", "file: "+tc.file, 1)
+			root := writeLocaleFixture(t, content)
+			if tc.outside {
+				if err := os.WriteFile(filepath.Join(root, "outside.md"), []byte("secret"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := LoadDir(root); err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "challenge.yaml") {
+				t.Fatalf("want %s in validation error, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestLoadDirLegacyHintEmptyFile(t *testing.T) {
+	t.Parallel()
+	content := strings.Replace(legacyYAML, "      file: hint.md\n", "      file: ''\n", 1)
+	if content == legacyYAML {
+		t.Fatal("fixture missing hint file")
+	}
+	_, err := LoadDir(writeLocaleFixture(t, content))
+	if err == nil || !strings.Contains(err.Error(), "spec.hints[0].file: path must not be empty") || !strings.Contains(err.Error(), "challenge.yaml") {
+		t.Fatalf("want spec.hints[0].file: path must not be empty in validation error, got %v", err)
+	}
+}
+
+func TestHintContentOutOfRange(t *testing.T) {
+	t.Parallel()
+	reg, err := LoadDir(writeLocaleFixture(t, legacyYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, ok := reg.Get("demo")
+	if !ok {
+		t.Fatal("expected demo challenge")
+	}
+	for _, tc := range []struct {
+		index int
+		want  string
+	}{
+		{-1, "hint level -1 out of range"},
+		{1, "hint level 1 out of range"},
+	} {
+		if _, _, err := c.HintContent(tc.index); err == nil || err.Error() != tc.want {
+			t.Fatalf("index %d: got %v, want %s", tc.index, err, tc.want)
+		}
+	}
+}
+
 func TestLoadDirRejectsStrictYAMLDocuments(t *testing.T) {
 	t.Parallel()
 
@@ -709,17 +874,24 @@ func TestLoadDirLocalizedChallenge(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, ok := reg.Get("demo")
-	if !ok || c.Metadata.Title != "Original" || c.Metadata.TitleI18n["de"] != "Übung" || c.Metadata.TitleI18n["en"] != "Exercise" || c.Metadata.TitleI18n["fr"] != "Exercice" {
+	if !ok || c.Metadata.Title != "Exercise" || c.Metadata.TitleI18n["de"] != "Übung" || c.Metadata.TitleI18n["en"] != "Exercise" || c.Metadata.TitleI18n["fr"] != "Exercice" {
 		t.Fatalf("metadata = %+v", c.Metadata)
 	}
-	if c.Spec.Summary != "Original summary" || c.Spec.SummaryI18n["en"] != "Check the namespace" || c.Spec.Solution.ExplanationI18n["de"] != "Fertig" {
+	if c.Spec.Summary != "Check the namespace" || c.Spec.SummaryI18n["en"] != "Check the namespace" || c.Spec.Solution.ExplanationI18n["de"] != "Fertig" {
 		t.Fatalf("spec = %+v", c.Spec)
+	}
+	if got := c.Spec.Instructions; len(got) != 2 || got[0] != "Inspect" || got[1] != "Confirm" {
+		t.Fatalf("derived instructions = %v", got)
 	}
 	if got := c.Spec.InstructionsI18n["de"]; len(got) != 2 || got[0] != "Prüfen" || got[1] != "Bestätigen" {
 		t.Fatalf("instructions = %v", got)
 	}
+	c.Spec.Instructions[0] = "Changed"
+	if c.Spec.InstructionsI18n["en"][0] != "Inspect" {
+		t.Fatal("derived instructions share mutable storage with the translation map")
+	}
 	check := c.Spec.Checks[0]
-	if check.ID != "exists" || check.Resource.Name != "default" || check.Message != "Original message" || check.MessageI18n["de"] != "Vorhanden" {
+	if check.ID != "exists" || check.Resource.Name != "default" || check.Message != "Present" || check.MessageI18n["de"] != "Vorhanden" {
 		t.Fatalf("check = %+v", check)
 	}
 	invalid := strings.Replace(content, "[Inspect, Confirm]", "Inspect", 1)

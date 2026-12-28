@@ -39,8 +39,7 @@ func (s *Server) languages() []string {
 }
 
 type localeChoice struct {
-	active   string
-	fallback string
+	active string
 }
 
 func (s *Server) requestLocale(w http.ResponseWriter, r *http.Request) localeChoice {
@@ -72,16 +71,16 @@ func (s *Server) requestLocale(w http.ResponseWriter, r *http.Request) localeCho
 	}
 	w.Header().Set("Content-Language", selected)
 	w.Header().Add("Vary", "Accept-Language, Cookie")
-	return localeChoice{active: selected, fallback: fallback}
+	return localeChoice{active: selected}
 }
 
-func (l localeChoice) text(values challenges.LocalizedText, original string) string {
-	for _, key := range []string{l.active, l.fallback, "en"} {
+func (l localeChoice) text(values challenges.LocalizedText) string {
+	for _, key := range []string{l.active, "en"} {
 		if v := values[key]; strings.TrimSpace(v) != "" {
 			return v
 		}
 	}
-	return original
+	return ""
 }
 
 // Copy the slices whose elements change. Other requests share the registry.
@@ -94,18 +93,19 @@ func (l localeChoice) challenge(c challenges.Challenge) challenges.Challenge {
 	case "advanced":
 		c.Metadata.Difficulty = translate(l.active, "Advanced", "Profi")
 	}
-	c.Metadata.Title = l.text(c.Metadata.TitleI18n, c.Metadata.Title)
-	c.Spec.Summary = l.text(c.Spec.SummaryI18n, c.Spec.Summary)
-	for _, key := range []string{l.active, l.fallback, "en"} {
+	c.Metadata.Title = l.text(c.Metadata.TitleI18n)
+	c.Spec.Summary = l.text(c.Spec.SummaryI18n)
+	c.Spec.Instructions = nil
+	for _, key := range []string{l.active, "en"} {
 		if steps := c.Spec.InstructionsI18n[key]; len(steps) > 0 {
-			c.Spec.Instructions = steps
+			c.Spec.Instructions = slices.Clone(steps)
 			break
 		}
 	}
 	c.Spec.Hints = slices.Clone(c.Spec.Hints)
 	for i := range c.Spec.Hints {
 		h := &c.Spec.Hints[i]
-		h.Title = l.text(h.TitleI18n, h.Title)
+		h.Title = l.text(h.TitleI18n)
 	}
 	return c
 }
@@ -120,7 +120,9 @@ func (l localeChoice) results(c challenges.Challenge, results []progress.CheckRe
 	}
 	out := slices.Clone(results)
 	for i := range out {
-		out[i].Message = l.text(messages[out[i].ID], out[i].Message)
+		if message, ok := messages[out[i].ID]; ok {
+			out[i].Message = l.text(message)
+		}
 	}
 	return out
 }

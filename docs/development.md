@@ -521,8 +521,9 @@ Run `go test ./internal/app -run 'Test(RequestLocale|LanguageSwitch|LocalizedCha
 to check language precedence, both translations and persistence. The GoDog
 scenario in `internal/app/testdata/language.feature` uses the real HTTP
 handlers with a temporary progress file and requires no cluster.
-The live GUI playability suite requests German explicitly so its terminal
-and status assertions stay stable across browser environments.
+The live GUI playability suite pins German, builds its expectations from the
+German map entries, and requests German explicitly so its terminal and status
+assertions stay stable across browser environments.
 
 ### E2E playability suite
 
@@ -542,8 +543,10 @@ channel, an optional baseline check-ID table after Start, a validated
 `kubectl` command table with exactly one `{{namespace}}` placeholder per row,
 and eventual verification of all challenge checks. The fixture remaps the
 supported published shapes (`apps/v1` Deployment, `v1` Service, and one
-suite-owned `v1` Namespace) into a fresh per-Example namespace and rejects
-unsupported manifests or references during preflight.
+suite-owned `v1` Namespace) into a fresh per-Example namespace, rewrites
+namespace references in translations and hint text, skips hints without a
+`file` when copying hint files, and rejects unsupported manifests or references
+during preflight.
 
 Cluster-free tests run with `go test ./...` and `make test` (including the E2E
 unit tests, which use fakes and a minimal fake CDP endpoint and do not need a
@@ -955,12 +958,16 @@ ck-train/
    ├── challenge.yaml
    ├── setup/
    │   └── namespace.yaml
-   ├── hints/
+   ├── hints/                 # Optional: for file-backed hints
    │   ├── level1.md
    │   └── level2.md
    └── solution/
        └── solution.yaml
    ```
+
+   Hint Markdown files are required only for file-backed hints. Multilingual
+   packages can place hint Markdown inline in `hints[].textI18n` and omit the
+   `hints/` directory.
 
 3. Write `challenge.yaml` following the schema in [docs/challenge-format.md](challenge-format.md).
    Include the exact schema identity values `apiVersion: cktrain.dev/v1alpha1`,

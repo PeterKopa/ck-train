@@ -49,6 +49,7 @@ type Hint struct {
 	Title     string        `yaml:"title" json:"title"`
 	TitleI18n LocalizedText `yaml:"titleI18n,omitempty" json:"titleI18n,omitempty"`
 	File      string        `yaml:"file" json:"file"`
+	body      string
 }
 
 type Solution struct {
@@ -132,6 +133,9 @@ func (c Challenge) HintContent(index int) (Hint, string, error) {
 	}
 
 	hint := c.Spec.Hints[index]
+	if hint.body != "" {
+		return hint, hint.body, nil
+	}
 	resolvedPath, err := c.ResolvePath(hint.File)
 	if err != nil {
 		return Hint{}, "", err

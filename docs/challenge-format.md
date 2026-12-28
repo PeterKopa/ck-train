@@ -22,13 +22,15 @@ challenges/
     ├── challenge.yaml        # Required — challenge definition
     ├── setup/
     │   └── *.yaml            # Kubernetes manifests applied on start/reset
-    ├── hints/
+    ├── hints/                # Optional — for file-backed hints
     │   ├── level1.md         # Hint files (Markdown), one per level
     │   └── level2.md
     └── solution/
         └── solution.yaml     # Reference solution manifest
 ```
 
+Multilingual packages can place hint Markdown inline in `hints[].textI18n`, so
+the `hints/` directory is optional. File-backed hints keep the `file` reference.
 All paths inside `challenge.yaml` must be relative to the challenge directory and must not escape it.
 
 ---
@@ -41,20 +43,27 @@ mapping keys produce a `parse <path>: ...` error; this applies to challenge
 definitions, not to referenced Kubernetes manifests.
 
 ```yaml
-apiVersion: cktrain.dev/v1alpha1  # Required exact value
+apiVersion: cktrain.dev/v1alpha1   # Required exact value
 kind: Challenge                   # Required exact value
 metadata:
   id: <string>                    # Unique identifier, must match directory name
-  title: <string>                 # Human-readable title
+  titleI18n:                      # Multilingual title map
+    en: <string>                  # Required in multilingual packages
+    de: <string>                  # Required by LoadDir
   difficulty: <string>            # beginner | intermediate | advanced
   tags:
     - <string>                    # e.g. cka, ckad, deployment, service
 
 spec:
   cluster: kind                   # Required exact value (currently only "kind")
-  summary: <string>               # One-line task description shown in the list view
-  instructions:
-    - <string>                    # Step-by-step task description (ordered list)
+  summaryI18n:                    # Multilingual summary map
+    en: <string>
+    de: <string>
+  instructionsI18n:               # Multilingual ordered steps
+    en:
+      - <string>
+    de:
+      - <string>
 
   setup:
     apply:
@@ -66,15 +75,35 @@ spec:
       - <path>                    # Optional: manifests re-applied after delete
 
   hints:
-    - title: <string>             # Short hint title shown in the UI
-      file: <path>                # Path to the Markdown hint file
+    - titleI18n:                  # Multilingual hint title
+        en: <string>
+        de: <string>
+      textI18n:                   # Multilingual inline hint body
+        en: <string>
+        de: <string>
+      # file: <path>              # Optional Markdown path; validated if supplied
 
   solution:
     file: <path>                  # Path to the YAML reference solution
+    explanationI18n:              # Optional multilingual solution explanation
+      en: <string>
+      de: <string>
 
   checks:
-    - <Check>                     # List of declarative verification checks
+    - id: <string>                # Unique identifier within the challenge
+      type: <string>              # See Check Types for type-specific fields
+      messageI18n:                # Multilingual check message
+        en: <string>
+        de: <string>
+      resource: <ResourceRef>     # Kubernetes object to inspect
 ```
+
+Use translation maps for challenge text as shown above. A package with any
+translation map uses multilingual validation. Packages without translation maps
+use `metadata.title`, `spec.summary`, `spec.instructions`, `hints[].title`,
+`hints[].file` and `checks[].message`, as shown in the
+[single-language example](#single-language-example) under
+[Localized challenge text](#localized-challenge-text).
 
 `apiVersion` must be exactly `cktrain.dev/v1alpha1`, `kind` must be exactly
 `Challenge`, and `spec.cluster` must be exactly `kind`. Missing or unsupported
@@ -87,31 +116,29 @@ supported values.
 
 ## Localized challenge text
 
-Optional `I18n` fields attach translations to the same challenge, hint or check.
-Use locale codes such as `de` and `en` as keys. Each value is a string except in
-`instructionsI18n`, where each language has its own ordered list of steps.
-See [ADR 0003](adr/0003-localized-challenge-text.md) for the design.
+`I18n` fields attach translations to the same challenge, hint, check or
+solution. Use locale codes such as `de` and `en` as keys. Each value is a
+string except in `instructionsI18n`, where each language has its own ordered
+list of steps.
+See [ADR 0003](adr/0003-localized-challenge-text.md) and
+[ADR 0004](adr/0004-canonical-localized-challenge-text.md) for the design.
 
-This excerpt shows how to extend the existing fields of a challenge.
+In a multilingual package every text field is provided in the locale maps, so
+the single-language fields can be omitted. This excerpt shows the map-only form
+with inline hints:
 
 ```yaml
 metadata:
-  title: Portal reparieren
   titleI18n: {de: Portal reparieren, en: Repair the portal}
 spec:
-  summary: Stelle das Portal wieder her.
   summaryI18n:
     de: Stelle das Portal wieder her.
     en: Restore the portal.
-  instructions:
-    - Prüfe das Deployment portal.
   instructionsI18n:
     de: [Prüfe das Deployment portal.]
     en: [Inspect the portal Deployment.]
   hints:
-    - title: Anzahl der Replikate
-      titleI18n: {de: Anzahl der Replikate, en: Replica count}
-      file: hints/level1.md
+    - titleI18n: {de: Anzahl der Replikate, en: Replica count}
       textI18n:
         de: Vergleiche die gewünschte und die verfügbare Anzahl.
         en: Compare desired and available replicas.
@@ -123,7 +150,6 @@ spec:
   checks:
     - id: deployment-replicas
       type: field_equals
-      message: Zwei Replikate angefordert.
       messageI18n: {de: Zwei Replikate angefordert., en: Two replicas requested.}
       resource: {apiVersion: apps/v1, kind: Deployment, namespace: exam-repair, name: portal}
       field: spec.replicas
@@ -131,14 +157,42 @@ spec:
 ```
 
 Keep IDs, file paths, setup, reset, resource references and expected values
-shared. A hint's `textI18n` holds inline text. A solution's `explanationI18n`
-describes the solution while the manifest stays in `file`.
+shared. A hint's `textI18n` holds inline Markdown, so `file` is optional for a
+multilingual hint; a supplied `file` keeps path validation. A solution's
+`explanationI18n` describes the solution while the manifest stays in `file`.
+
+### Single-language example
+
+A package with no translation map keeps its single-language fields and continues
+to load unchanged:
+
+```yaml
+metadata:
+  title: Portal reparieren
+spec:
+  summary: Stelle das Portal wieder her.
+  instructions:
+    - Prüfe das Deployment portal.
+  hints:
+    - title: Anzahl der Replikate
+      file: hints/level1.md
+  solution:
+    file: solution/solution.yaml
+  checks:
+    - id: deployment-replicas
+      type: field_equals
+      message: Zwei Replikate angefordert.
+      resource: {apiVersion: apps/v1, kind: Deployment, namespace: exam-repair, name: portal}
+      field: spec.replicas
+      value: 2
+```
 
 ### Translation validation
 
 A package with any translation map, even an empty map on a single hint or
 check, uses multilingual validation. By default, `LoadDir` requires both
-English (`en`) and German (`de`) throughout that package.
+English (`en`) and German (`de`) throughout that package, and `en` is
+mandatory: `LoadDirWithLocales` rejects a required locale set without `en`.
 
 - Provide a translated title, summary and at least one instruction per
   required language. The lists may have different lengths.
@@ -146,8 +200,18 @@ English (`en`) and German (`de`) throughout that package.
 - The solution explanation is optional. When included, translate it into
   every required language.
 - Supply non-blank text for each required value, including each step.
-  Errors identify the file, field and language, for example
-  `spec.instructionsI18n.de[1]` for the second German step.
+  Every required locale must be present in the maps even when a legacy field
+  is also present; a missing or blank entry fails loading. Errors identify the
+  file, field and language, for example `spec.instructionsI18n.de[1]` for the
+  second German step or `spec.checks[0].messageI18n.en` for a missing English
+  check message.
+
+When a legacy field and its translation map are both present, the map wins.
+After validation, the loader derives the in-memory legacy values from the `en`
+entry: `metadata.title`, `spec.summary`, `spec.instructions` (a copy of the
+English list), each hint `title`, each hint body from `textI18n.en` and each
+check `message`. `Challenge.HintContent` returns the derived body for
+multilingual hints and reads the referenced file for single-language hints.
 
 Additional languages are allowed. Go callers can pass a different required
 set to `LoadDirWithLocales`. That set must always include `en`.
@@ -156,13 +220,13 @@ A package without translation maps keeps its original wording. The loader
 copies the original title, summary, steps, hint titles and bodies, and check
 messages into the in-memory `en` entries. This compatibility key does not
 indicate the source language. Loading leaves files on disk unchanged.
-Hint files must be readable at load time for these packages.
+For single-language packages, the loader reads the hint file at load time and
+the UI serves the resulting `en` map entry.
 
-Keep the existing fields and files in place, including the required title
-and check messages. The UI selects the active translation, then the
-configured default, then English. Original text remains available for
-single-language content. Both shipped challenges include German and English
-text. See [language selection](api.md#language-selection).
+Both shipped challenges include German and English text in the maps, with
+inline hints and no hint Markdown files. The UI selects each display field from
+its translation map: the negotiated locale first, then `en`. See
+[language selection](api.md#language-selection).
 The E2E fixture rewrites namespace references in translations just as it
 does in the original instructions.
 
@@ -179,10 +243,13 @@ fields.
 |-------|------|----------|-------------|
 | `id` | string | yes | Unique identifier within the challenge |
 | `type` | string | yes | Check type (see below) |
-| `message` | string | yes | Human-readable description shown in the UI |
+| `messageI18n` | map[string]string | multilingual packages | Display descriptions keyed by locale, with an entry for each required locale |
+| `message` | string | single-language packages | Source description copied into the in-memory `messageI18n.en` entry at load time |
 | `resource` | ResourceRef | yes | The Kubernetes object to inspect |
 
-Check IDs must be unique within `spec.checks`.
+Check IDs must be unique within `spec.checks`. The examples below use
+`messageI18n`. For a package without translation maps, use `message` as shown in
+the [single-language example](#single-language-example).
 
 ### `ResourceRef`
 
@@ -203,7 +270,7 @@ Passes if the referenced resource can be fetched without a 404.
 ```yaml
 - id: namespace-exists
   type: resource_exists
-  message: Namespace exam-basic exists.
+  messageI18n: {de: Namespace exam-basic existiert., en: Namespace exam-basic exists.}
   resource:
     apiVersion: v1
     kind: Namespace
@@ -220,7 +287,7 @@ value. Nested fields are supported (e.g. `spec.template.metadata.labels.app`).
 ```yaml
 - id: deployment-replicas
   type: field_equals
-  message: Deployment has exactly 3 replicas.
+  messageI18n: {de: Das Deployment hat genau 3 Replikate., en: Deployment has exactly 3 replicas.}
   resource:
     apiVersion: apps/v1
     kind: Deployment
@@ -244,7 +311,7 @@ Passes if a named container inside a pod template uses the specified image.
 ```yaml
 - id: container-image
   type: container_image
-  message: Container web uses nginx:1.27.
+  messageI18n: {de: Container web verwendet nginx:1.27., en: Container web uses nginx:1.27.}
   resource:
     apiVersion: apps/v1
     kind: Deployment
@@ -268,7 +335,7 @@ Passes if `status.availableReplicas` is greater than or equal to `minAvailable`.
 ```yaml
 - id: deployment-available
   type: deployment_available
-  message: All 3 replicas are available.
+  messageI18n: {de: Alle 3 Replikate sind verfügbar., en: All 3 replicas are available.}
   resource:
     apiVersion: apps/v1
     kind: Deployment
@@ -291,7 +358,7 @@ checking the target port.
 ```yaml
 - id: service-port
   type: service_port
-  message: Service web exposes port 80.
+  messageI18n: {de: Service web stellt Port 80 bereit., en: Service web exposes port 80.}
   resource:
     apiVersion: v1
     kind: Service
@@ -322,7 +389,7 @@ and a missing key fails with
 ```yaml
 - id: configmap-key
   type: configmap_key_exists
-  message: ConfigMap web contains key app.conf.
+  messageI18n: {de: ConfigMap web enthält den Schlüssel app.conf., en: ConfigMap web contains key app.conf.}
   resource:
     apiVersion: v1
     kind: ConfigMap
@@ -351,7 +418,7 @@ fails with `Schlüssel "<key>" in Secret/<name> nicht gefunden`.
 ```yaml
 - id: secret-key
   type: secret_key_exists
-  message: Secret credentials contains key password.
+  messageI18n: {de: Secret credentials enthält den Schlüssel password., en: Secret credentials contains key password.}
   resource:
     apiVersion: v1
     kind: Secret
@@ -391,8 +458,9 @@ to the shipped challenge fixtures as well.
 
 - **ID** must be lowercase, hyphen-separated and match the directory name exactly.
 - **Hints** are revealed incrementally in the UI. Order them from least to most
-  specific. The number of hint levels is not fixed — add as many `hints/levelN.md`
-  files as needed and reference them in order.
+  specific. The number of hint levels is not fixed. Multilingual packages list
+  inline `textI18n` hints in order; single-language packages reference
+  file-backed `hints/levelN.md` files in order.
 - **Reset** should fully undo all changes a user might have made. Include both
   the solution manifest and the setup manifests in `reset.delete` so the
   namespace (and everything in it) is cleanly removed before the setup is
