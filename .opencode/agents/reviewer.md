@@ -26,6 +26,7 @@ Output format:
 - Findings first, ordered by severity; use constructive, actionable language and give each finding a blocking/non-blocking disposition, severity, a stable reference (for example `R1`, `R2`), file reference, evidence, impact, and concrete fix or next step.
 - For each blocker, state a concrete precondition, action, and expected result.
 - On re-review, verify each prior finding against the current files and evidence and track it explicitly as resolved or still open under its original stable reference; list newly identified findings separately with unused stable references.
+- In re-review reports, use each prior finding's stable reference and status with a pointer to the current evidence instead of repeating unchanged details; state full details when the finding is still open or newly identified.
 - Keep blockers open until independently re-reviewed after a fix.
 - Then open questions or assumptions.
 - Then a short change summary.
