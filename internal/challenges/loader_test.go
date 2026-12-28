@@ -3,6 +3,7 @@ package challenges
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -661,6 +662,235 @@ func TestLoadDirPodReady(t *testing.T) {
 			}
 			if check.Resource != tc.wantResource {
 				t.Fatalf("expected resource %+v, got %+v", tc.wantResource, check.Resource)
+			}
+		})
+	}
+}
+
+func TestLoadDirServiceSelectorMatches(t *testing.T) {
+	t.Parallel()
+
+	const originalBlock = `    - id: c1
+      type: resource_exists
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Namespace
+        name: default
+`
+
+	tests := []struct {
+		name         string
+		check        string
+		wantErr      string
+		wantLabels   map[string]string
+		wantResource ResourceRef
+	}{
+		{
+			name: "valid labels",
+			check: `    - id: c1
+      type: service_selector_matches
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Service
+        namespace: exam-basic
+        name: web
+      labels: {app: web}
+`,
+			wantLabels:   map[string]string{"app": "web"},
+			wantResource: ResourceRef{APIVersion: "v1", Kind: "Service", Namespace: "exam-basic", Name: "web"},
+		},
+		{
+			name: "valid multi-key labels including qualified key",
+			check: `    - id: c1
+      type: service_selector_matches
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Service
+        namespace: exam-basic
+        name: web
+      labels:
+        app: web
+        "app.kubernetes.io/name": web
+`,
+			wantLabels:   map[string]string{"app": "web", "app.kubernetes.io/name": "web"},
+			wantResource: ResourceRef{APIVersion: "v1", Kind: "Service", Namespace: "exam-basic", Name: "web"},
+		},
+		{
+			name: "omitted labels rejected",
+			check: `    - id: c1
+      type: service_selector_matches
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Service
+        namespace: exam-basic
+        name: web
+`,
+			wantErr: "check c1: labels must not be empty for service_selector_matches",
+		},
+		{
+			name: "null labels rejected",
+			check: `    - id: c1
+      type: service_selector_matches
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Service
+        namespace: exam-basic
+        name: web
+      labels: null
+`,
+			wantErr: "check c1: labels must not be empty for service_selector_matches",
+		},
+		{
+			name: "empty labels rejected",
+			check: `    - id: c1
+      type: service_selector_matches
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Service
+        namespace: exam-basic
+        name: web
+      labels: {}
+`,
+			wantErr: "check c1: labels must not be empty for service_selector_matches",
+		},
+		{
+			name: "non-map labels rejected by YAML decode",
+			check: `    - id: c1
+      type: service_selector_matches
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Service
+        namespace: exam-basic
+        name: web
+      labels: app
+`,
+			wantErr: "cannot construct !!str `app` into map[string]string",
+		},
+		{
+			name: "missing resource apiVersion rejected",
+			check: `    - id: c1
+      type: service_selector_matches
+      message: msg
+      resource:
+        kind: Service
+        namespace: exam-basic
+        name: web
+      labels: {app: web}
+`,
+			wantErr: "check c1: resource apiVersion is required",
+		},
+		{
+			name: "missing resource kind rejected",
+			check: `    - id: c1
+      type: service_selector_matches
+      message: msg
+      resource:
+        apiVersion: v1
+        namespace: exam-basic
+        name: web
+      labels: {app: web}
+`,
+			wantErr: "check c1: resource kind and name are required",
+		},
+		{
+			name: "missing resource name rejected",
+			check: `    - id: c1
+      type: service_selector_matches
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Service
+        namespace: exam-basic
+      labels: {app: web}
+`,
+			wantErr: "check c1: resource kind and name are required",
+		},
+		{
+			name: "wrong kind rejected",
+			check: `    - id: c1
+      type: service_selector_matches
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: ConfigMap
+        namespace: exam-basic
+        name: web
+      labels: {app: web}
+`,
+			wantErr: "check c1: service_selector_matches requires resource v1/Service, got v1/ConfigMap",
+		},
+		{
+			name: "wrong apiVersion rejected",
+			check: `    - id: c1
+      type: service_selector_matches
+      message: msg
+      resource:
+        apiVersion: apps/v1
+        kind: Service
+        namespace: exam-basic
+        name: web
+      labels: {app: web}
+`,
+			wantErr: "check c1: service_selector_matches requires resource v1/Service, got apps/v1/Service",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			dir := filepath.Join(root, "selector-matches")
+			writeChallengeFixture(t, dir, "selector-matches", "c1")
+			path := filepath.Join(dir, "challenge.yaml")
+			data, err := os.ReadFile(path) //nolint:gosec // path is a test-controlled temp file.
+			if err != nil {
+				t.Fatalf("read challenge fixture: %v", err)
+			}
+			if !strings.Contains(string(data), originalBlock) {
+				t.Fatal("challenge fixture is missing the expected resource_exists check block")
+			}
+			modified := strings.Replace(string(data), originalBlock, tc.check, 1)
+			if err := os.WriteFile(path, []byte(modified), 0o600); err != nil { //nolint:gosec // path is a test-controlled temp file.
+				t.Fatalf("write challenge yaml: %v", err)
+			}
+
+			registry, err := LoadDir(root)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+				}
+				if tc.name == "non-map labels rejected by YAML decode" && !strings.Contains(err.Error(), "challenge.yaml") {
+					t.Fatalf("expected YAML decode error to include challenge.yaml, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("load challenge: %v", err)
+			}
+			challenge, ok := registry.Get("selector-matches")
+			if !ok {
+				t.Fatal("expected challenge to be loaded")
+			}
+			if len(challenge.Spec.Checks) != 1 {
+				t.Fatalf("expected 1 check, got %d", len(challenge.Spec.Checks))
+			}
+			check := challenge.Spec.Checks[0]
+			if check.ID != "c1" || check.Type != "service_selector_matches" || check.Message != "msg" {
+				t.Fatalf("expected (c1, service_selector_matches, msg), got (%q, %q, %q)", check.ID, check.Type, check.Message)
+			}
+			if check.Resource != tc.wantResource {
+				t.Fatalf("expected resource %+v, got %+v", tc.wantResource, check.Resource)
+			}
+			if !reflect.DeepEqual(check.Labels, tc.wantLabels) {
+				t.Fatalf("expected labels %+v, got %+v", tc.wantLabels, check.Labels)
 			}
 		})
 	}

@@ -501,6 +501,220 @@ func TestVerifyPodReady(t *testing.T) {
 	}
 }
 
+func TestVerifyServiceSelectorMatches(t *testing.T) {
+	t.Parallel()
+
+	service := challenges.ResourceRef{APIVersion: "v1", Kind: "Service", Namespace: "exam-basic", Name: "web"}
+	baseCheck := challenges.Check{ID: "selector", Type: "service_selector_matches", Message: "Selector stimmt", Resource: service}
+	checkWith := func(labels map[string]string) challenges.Check {
+		check := baseCheck
+		check.Labels = labels
+		return check
+	}
+	serviceWithSelector := func(selector any, includeSelector bool) *unstructured.Unstructured {
+		obj := serviceFixture()
+		spec := obj.Object["spec"].(map[string]any)
+		if includeSelector {
+			spec["selector"] = selector
+		} else {
+			delete(spec, "selector")
+		}
+		return obj
+	}
+
+	for _, tc := range []struct {
+		name   string
+		check  challenges.Check
+		object *unstructured.Unstructured
+		passed bool
+		detail string
+	}{
+		{
+			name:   "complete multi-key match",
+			check:  checkWith(map[string]string{"app": "web", "tier": "frontend"}),
+			object: serviceWithSelector(map[string]any{"app": "web", "tier": "frontend"}, true),
+			passed: true,
+		},
+		{
+			name:   "extra selector keys allowed",
+			check:  checkWith(map[string]string{"app": "web", "tier": "frontend"}),
+			object: serviceWithSelector(map[string]any{"app": "web", "tier": "frontend", "env": "prod"}, true),
+			passed: true,
+		},
+		{
+			name:   "one matching pair and one wrong value",
+			check:  checkWith(map[string]string{"app": "web", "tier": "frontend"}),
+			object: serviceWithSelector(map[string]any{"app": "web", "tier": "backend"}, true),
+			detail: `spec.selector["tier"]: erwartet "frontend", gefunden "backend"`,
+		},
+		{
+			name:   "missing expected key",
+			check:  checkWith(map[string]string{"app": "web", "tier": "frontend"}),
+			object: serviceWithSelector(map[string]any{"app": "web"}, true),
+			detail: `spec.selector["tier"]: erwartet "frontend", Schlüssel fehlt`,
+		},
+		{
+			name:   "multiple failing keys report first sorted value mismatch",
+			check:  checkWith(map[string]string{"tier": "frontend", "app": "web"}),
+			object: serviceWithSelector(map[string]any{"app": "api", "tier": "backend"}, true),
+			detail: `spec.selector["app"]: erwartet "web", gefunden "api"`,
+		},
+		{
+			name:   "multiple failing keys report first sorted missing key",
+			check:  checkWith(map[string]string{"tier": "frontend", "app": "web"}),
+			object: serviceWithSelector(map[string]any{"tier": "backend"}, true),
+			detail: `spec.selector["app"]: erwartet "web", Schlüssel fehlt`,
+		},
+		{
+			name:   "absent spec.selector",
+			check:  checkWith(map[string]string{"app": "web", "tier": "frontend"}),
+			object: serviceWithSelector(nil, false),
+			detail: `spec.selector["app"]: erwartet "web", spec.selector fehlt`,
+		},
+		{
+			name:   "null spec.selector",
+			check:  checkWith(map[string]string{"app": "web", "tier": "frontend"}),
+			object: serviceWithSelector(nil, true),
+			detail: `spec.selector["app"]: erwartet "web", spec.selector fehlt`,
+		},
+		{
+			name:   "empty spec.selector map",
+			check:  checkWith(map[string]string{"app": "web", "tier": "frontend"}),
+			object: serviceWithSelector(map[string]any{}, true),
+			detail: `spec.selector["app"]: erwartet "web", spec.selector fehlt`,
+		},
+		{
+			name:   "selector not a map",
+			check:  checkWith(map[string]string{"app": "web"}),
+			object: serviceWithSelector("app=web", true),
+			detail: `spec.selector["app"]: erwartet "web", spec.selector ist ungültig`,
+		},
+		{
+			name:   "non-string selector value",
+			check:  checkWith(map[string]string{"app": "web"}),
+			object: serviceWithSelector(map[string]any{"app": int64(80)}, true),
+			detail: `spec.selector["app"]: erwartet "web", gefunden 80 (kein String)`,
+		},
+		{
+			name:   "qualified key matches literally",
+			check:  checkWith(map[string]string{"app.kubernetes.io/name": "web"}),
+			object: serviceWithSelector(map[string]any{"app.kubernetes.io/name": "web"}, true),
+			passed: true,
+		},
+		{
+			name:   "qualified key mismatch reports literal key",
+			check:  checkWith(map[string]string{"app.kubernetes.io/name": "web"}),
+			object: serviceWithSelector(map[string]any{"app.kubernetes.io/name": "api"}, true),
+			detail: `spec.selector["app.kubernetes.io/name"]: erwartet "web", gefunden "api"`,
+		},
+		{
+			name:   "empty string value matches",
+			check:  checkWith(map[string]string{"app": ""}),
+			object: serviceWithSelector(map[string]any{"app": ""}, true),
+			passed: true,
+		},
+		{
+			name:   "present empty string value",
+			check:  checkWith(map[string]string{"app": "web"}),
+			object: serviceWithSelector(map[string]any{"app": ""}, true),
+			detail: `spec.selector["app"]: erwartet "web", gefunden ""`,
+		},
+		{
+			name:   "missing key with empty expected value",
+			check:  checkWith(map[string]string{"app": "", "tier": "frontend"}),
+			object: serviceWithSelector(map[string]any{"tier": "frontend"}, true),
+			detail: `spec.selector["app"]: erwartet "", Schlüssel fehlt`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, _ := newFakeVerifier(tc.object)
+			results, err := v.Verify(t.Context(), []challenges.Check{tc.check})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := Result{ID: tc.check.ID, Type: tc.check.Type, Message: tc.check.Message, Passed: tc.passed, Detail: tc.detail}
+			if len(results) != 1 || results[0] != want {
+				t.Errorf("got %+v, want %+v", results, want)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name    string
+		check   challenges.Check
+		objects []runtime.Object
+		wantErr string
+	}{
+		{
+			name:    "nil expected labels",
+			check:   checkWith(nil),
+			objects: []runtime.Object{serviceFixture()},
+			wantErr: "check selector: labels must not be empty for service_selector_matches",
+		},
+		{
+			name:    "empty expected labels map",
+			check:   checkWith(map[string]string{}),
+			objects: []runtime.Object{serviceFixture()},
+			wantErr: "check selector: labels must not be empty for service_selector_matches",
+		},
+		{
+			name: "wrong kind",
+			check: func() challenges.Check {
+				check := checkWith(map[string]string{"app": "web"})
+				check.Resource.Kind = "ConfigMap"
+				return check
+			}(),
+			objects: []runtime.Object{configMapFixture(map[string]any{"app": "web"}, nil)},
+			wantErr: "check selector: service_selector_matches requires resource v1/Service, got v1/ConfigMap",
+		},
+		{
+			name: "wrong apiVersion",
+			check: func() challenges.Check {
+				check := checkWith(map[string]string{"app": "web"})
+				check.Resource.APIVersion = "apps/v1"
+				return check
+			}(),
+			objects: []runtime.Object{serviceFixture()},
+			wantErr: "check selector: service_selector_matches requires resource v1/Service, got apps/v1/Service",
+		},
+		{
+			name: "empty resource name rejects before fetch",
+			check: func() challenges.Check {
+				check := checkWith(map[string]string{"app": "web"})
+				check.Resource.Name = ""
+				return check
+			}(),
+			objects: []runtime.Object{serviceFixture()},
+			wantErr: "check selector: resource kind and name are required",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, client := newFakeVerifier(tc.objects...)
+			results, err := v.Verify(t.Context(), []challenges.Check{tc.check})
+			if err == nil || err.Error() != tc.wantErr || results != nil {
+				t.Errorf("got %+v, %v, want no results and error %q", results, err, tc.wantErr)
+			}
+			if actions := client.Actions(); len(actions) != 0 {
+				t.Errorf("got %d fake client actions, want none", len(actions))
+			}
+		})
+	}
+
+	t.Run("missing namespace", func(t *testing.T) {
+		v, client := newFakeVerifier(serviceFixture())
+		check := checkWith(map[string]string{"app": "web"})
+		check.Resource.Namespace = ""
+		results, err := v.Verify(t.Context(), []challenges.Check{check})
+		const wantErr = "resource Service/web requires a namespace"
+		if err == nil || err.Error() != wantErr || results != nil {
+			t.Errorf("got %+v, %v, want no results and error %q", results, err, wantErr)
+		}
+		if actions := client.Actions(); len(actions) != 0 {
+			t.Errorf("got %d fake client actions, want none", len(actions))
+		}
+	})
+}
+
 func TestVerifyRBACCanI(t *testing.T) {
 	t.Parallel()
 
@@ -922,6 +1136,7 @@ func TestVerifyResourceErrors(t *testing.T) {
 		{Type: "container_image", Resource: deployment, Container: "web", Value: "nginx:1.27"},
 		{Type: "deployment_available", Resource: deployment, MinAvailable: 3},
 		{Type: "service_port", Resource: service, Port: 80, TargetPort: 80},
+		{Type: "service_selector_matches", Resource: service, Labels: map[string]string{"app": "web"}},
 		{Type: "configmap_key_exists", Resource: configMap, Key: "app.conf"},
 		{Type: "secret_key_exists", Resource: secretRef, Key: "app.conf"},
 		{Type: "pod_ready", Resource: pod},

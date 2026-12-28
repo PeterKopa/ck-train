@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -155,6 +156,62 @@ func (v *Verifier) evaluate(ctx context.Context, check challenges.Check) (bool, 
 
 		if !servicePortMatches(obj.Object, check.Port, check.TargetPort) {
 			return false, fmt.Sprintf("kein passender Service-Port %d -> %d gefunden", check.Port, check.TargetPort), nil
+		}
+
+		return true, "", nil
+	case "service_selector_matches":
+		if len(check.Labels) == 0 {
+			return false, "", fmt.Errorf("check %s: labels must not be empty for service_selector_matches", check.ID)
+		}
+		if check.Resource.APIVersion != "v1" || check.Resource.Kind != "Service" {
+			return false, "", fmt.Errorf("check %s: service_selector_matches requires resource v1/Service, got %s/%s", check.ID, check.Resource.APIVersion, check.Resource.Kind)
+		}
+		if check.Resource.Name == "" {
+			return false, "", fmt.Errorf("check %s: resource kind and name are required", check.ID)
+		}
+
+		obj, exists, err := v.fetch(ctx, check.Resource)
+		if err != nil {
+			return false, "", err
+		}
+		if !exists {
+			return false, fmt.Sprintf("%s/%s fehlt", check.Resource.Kind, check.Resource.Name), nil
+		}
+
+		keys := make([]string, 0, len(check.Labels))
+		for key := range check.Labels {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+
+		firstKey := keys[0]
+		firstExpected := check.Labels[firstKey]
+
+		rawSelector, found := lookupField(obj.Object, "spec.selector")
+		if !found || rawSelector == nil {
+			return false, fmt.Sprintf("spec.selector[%q]: erwartet %q, spec.selector fehlt", firstKey, firstExpected), nil
+		}
+		selector, ok := rawSelector.(map[string]any)
+		if !ok {
+			return false, fmt.Sprintf("spec.selector[%q]: erwartet %q, spec.selector ist ungültig", firstKey, firstExpected), nil
+		}
+		if len(selector) == 0 {
+			return false, fmt.Sprintf("spec.selector[%q]: erwartet %q, spec.selector fehlt", firstKey, firstExpected), nil
+		}
+
+		for _, key := range keys {
+			expected := check.Labels[key]
+			raw, present := selector[key]
+			if !present {
+				return false, fmt.Sprintf("spec.selector[%q]: erwartet %q, Schlüssel fehlt", key, expected), nil
+			}
+			actual, ok := raw.(string)
+			if !ok {
+				return false, fmt.Sprintf("spec.selector[%q]: erwartet %q, gefunden %v (kein String)", key, expected, raw), nil
+			}
+			if actual != expected {
+				return false, fmt.Sprintf("spec.selector[%q]: erwartet %q, gefunden %q", key, expected, actual), nil
+			}
 		}
 
 		return true, "", nil
