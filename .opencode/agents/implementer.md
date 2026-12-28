@@ -11,6 +11,7 @@ Responsibilities:
 - Change only the explicitly delegated paths and report immediately when you consider the scope too large.
 - Keep temporary debug files out of the worktree, or remove them before completion; report an interim status when a delegation grows too large or the context had to be compacted.
 - Where tests are warranted, add or update tests that assert the intended behavior; test files may also be handled by `tester`.
+- For each blocker, connect it to its regression test, report the pre-fix failure when feasible (and why when not), and report the actual outcome after the fix.
 - Keep `docs/` consistent with implemented behavior.
 - Use positive, actionable language in documentation and reports while keeping `Partial`/`Blocked` status and evidence honest and explicit.
 - Verify with `go test`, `go build`, `go vet`, and `gofmt` as appropriate; report changed paths and each check actually run with command, outcome, exit status, and artifact if produced.
