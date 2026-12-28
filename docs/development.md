@@ -540,13 +540,23 @@ row before any Kubernetes mutation.
 
 Shared steps cover starting a challenge by registry ID through a selected
 channel, an optional baseline check-ID table after Start, a validated
-`kubectl` command table with exactly one `{{namespace}}` placeholder per row,
-and eventual verification of all challenge checks. The fixture remaps the
-supported published shapes (`apps/v1` Deployment, `v1` Service, and one
-suite-owned `v1` Namespace) into a fresh per-Example namespace, rewrites
-namespace references in translations and hint text, skips hints without a
-`file` when copying hint files, and rejects unsupported manifests or references
-during preflight.
+`kubectl` command table, and eventual verification of all challenge checks.
+Each row carries exactly one `{{namespace}}` placeholder as the namespace flag
+value; the single exception is a `create rolebinding` row, which carries it a
+second time as the namespace part of `--serviceaccount={{namespace}}:<name>`.
+Supported `kubectl` command families are `create deployment`, `patch
+deployment`, `expose deployment`, `create role`, and `create rolebinding`.
+The fixture supports `v1` Namespace and ServiceAccount, `apps/v1` Deployment,
+`v1` Service, and `rbac.authorization.k8s.io/v1` Role and RoleBinding, with
+exactly one suite-owned Namespace per fixture. It remaps namespace references
+into a fresh per-Example namespace in the Namespace manifest's
+`metadata.name`, manifest `metadata.namespace`, RoleBinding
+`subjects[].namespace`, a Namespace check's `resource.name`, check
+`resource.namespace`, and `rbac_can_i` `subject.namespace`, rewrites namespace
+references in translations and hint text, and skips hints without a `file`
+when copying hint files. Preflight rejects unsupported manifests and unhandled
+source-namespace references in manifest and check scalars, except check `id`
+and `type` fields.
 
 Cluster-free tests run with `go test ./...` and `make test` (including the E2E
 unit tests, which use fakes and a minimal fake CDP endpoint and do not need a
@@ -632,7 +642,7 @@ discovery is missing or fails. Inside `make test-e2e`, suites whose features
 include default-channel GUI cases run the visible ordered stages to build,
 validate, and scan the immutable derived image before the suite stage binds
 that scanned image ID and launches a browser or Example or mutates the
-Kubernetes target; the shipped paired feature exercises this path and a blocked
+Kubernetes target; the shipped paired features exercise this path and a blocked
 scan exits before browser launch and Example execution while teardown still
 attempts to remove the job-owned cluster. Default-channel CLI-only suites skip
 browser prerequisites and provisioning after feature discovery/validation. The
@@ -931,7 +941,8 @@ ck-train/
 │   └── progress/         # Local progress persistence
 ├── challenges/           # Challenge content packages
 │   ├── basic-workload/
-│   └── broken-deployment/
+│   ├── broken-deployment/
+│   └── rbac-service-account/
 ├── docs/                 # This documentation
 ├── scripts/              # Helper scripts
 ├── Tiltfile              # Tilt configuration

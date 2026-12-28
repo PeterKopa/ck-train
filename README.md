@@ -177,7 +177,7 @@ The intended workflow is data-driven:
 4. Start the app and verify the new challenge in the UI.
 5. Include a [GoDog E2E test](docs/development.md#adding-a-new-challenge) for every new scenario and run `make test-e2e` for CLI and GUI.
 
-As long as the task can be described with existing check types, no Go code changes are required.
+Challenges that reuse existing checks and supported fixtures require no Go changes.
 
 ## Current State
 
@@ -187,6 +187,7 @@ The current MVP already includes:
 - local progress persistence in `.ck-train-progress.json`
 - [`basic-workload`](challenges/basic-workload/challenge.yaml) — create a Deployment and expose it through a Service
 - [`broken-deployment`](challenges/broken-deployment/challenge.yaml) — diagnose a missing workload after maintenance and restore availability
+- [`rbac-service-account`](challenges/rbac-service-account/challenge.yaml) — grant a ServiceAccount read access to Deployments with a Role and a RoleBinding
 - start, reset, verification, hints, and solution flow
 
 ## Planned Next Steps

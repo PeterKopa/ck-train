@@ -528,6 +528,142 @@ spec:
       targetPort: 8080
 `
 
+const syntheticRBACServiceAccount = `apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ci-runner
+  namespace: exam-rbac
+`
+
+const syntheticRBACSolution = `apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: deployment-reader
+  namespace: exam-rbac
+rules:
+  - apiGroups:
+      - apps
+    resources:
+      - deployments
+    verbs:
+      - get
+      - list
+      - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: deployment-reader-binding
+  namespace: exam-rbac
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: deployment-reader
+subjects:
+  - kind: ServiceAccount
+    name: ci-runner
+    namespace: exam-rbac
+`
+
+func syntheticRBACChallengeYAML(id, namespace string) string {
+	return `apiVersion: cktrain.dev/v1alpha1
+kind: Challenge
+metadata:
+  id: ` + id + `
+  title: RBAC fixture probe
+  difficulty: beginner
+  tags:
+    - rbac
+spec:
+  cluster: kind
+  summary: Work in the ` + namespace + ` namespace.
+  instructions:
+    - Use the ` + namespace + ` namespace.
+  setup:
+    apply:
+      - setup/namespace.yaml
+      - setup/serviceaccount.yaml
+  reset:
+    delete:
+      - solution/solution.yaml
+      - setup/serviceaccount.yaml
+      - setup/namespace.yaml
+  solution:
+    file: solution/solution.yaml
+  checks:
+    - id: serviceaccount-exists
+      type: resource_exists
+      message: ServiceAccount ci-runner exists in ` + namespace + `.
+      resource:
+        apiVersion: v1
+        kind: ServiceAccount
+        namespace: ` + namespace + `
+        name: ci-runner
+    - id: role-exists
+      type: resource_exists
+      message: Role deployment-reader exists in ` + namespace + `.
+      resource:
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        namespace: ` + namespace + `
+        name: deployment-reader
+    - id: rolebinding-exists
+      type: resource_exists
+      message: RoleBinding deployment-reader-binding exists in ` + namespace + `.
+      resource:
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        namespace: ` + namespace + `
+        name: deployment-reader-binding
+    - id: deployment-get
+      type: rbac_can_i
+      message: The ci-runner ServiceAccount can get Deployments in ` + namespace + `.
+      verb: get
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: ` + namespace + `
+      subject:
+        kind: ServiceAccount
+        name: ci-runner
+        namespace: ` + namespace + `
+    - id: deployment-list
+      type: rbac_can_i
+      message: The ci-runner ServiceAccount can list Deployments in ` + namespace + `.
+      verb: list
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: ` + namespace + `
+      subject:
+        kind: ServiceAccount
+        name: ci-runner
+        namespace: ` + namespace + `
+    - id: deployment-watch
+      type: rbac_can_i
+      message: The ci-runner ServiceAccount can watch Deployments in ` + namespace + `.
+      verb: watch
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        namespace: ` + namespace + `
+      subject:
+        kind: ServiceAccount
+        name: ci-runner
+        namespace: ` + namespace + `
+`
+}
+
+func writeSyntheticRBACFixture(t *testing.T, root, id string) {
+	t.Helper()
+	writeFixtureChallenge(t, root, id, map[string]string{
+		"challenge.yaml":            syntheticRBACChallengeYAML(id, "exam-rbac"),
+		"setup/namespace.yaml":      "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: exam-rbac\n",
+		"setup/serviceaccount.yaml": syntheticRBACServiceAccount,
+		"solution/solution.yaml":    syntheticRBACSolution,
+	})
+}
+
 func TestPlanFixtureSyntheticSecondChallenge(t *testing.T) {
 	root := t.TempDir()
 	checkYAML := `    - id: ns-owned
@@ -616,6 +752,774 @@ func TestPlanFixtureSyntheticSecondChallenge(t *testing.T) {
 	}
 	if after := snapshotTree(t, filepath.Join(root, "second-recipe")); !reflect.DeepEqual(before, after) {
 		t.Fatalf("source synthetic tree changed")
+	}
+}
+
+func TestPlanFixtureRemapsSyntheticRBACChallenge(t *testing.T) {
+	const (
+		id           = "rbac-fixture-probe"
+		oldNamespace = "exam-rbac"
+		newNamespace = "ck-train-e2e-rbac-probe"
+	)
+	root := t.TempDir()
+	writeSyntheticRBACFixture(t, root, id)
+	sourceDir := filepath.Join(root, id)
+	before := snapshotTree(t, sourceDir)
+
+	plan, err := planFixture(fixtureOptions{
+		ChallengesDir: root,
+		ChallengeID:   id,
+		Namespace:     newNamespace,
+	})
+	if err != nil {
+		t.Fatalf("planFixture: %v", err)
+	}
+	wantRewrites := []string{"challenge.yaml", "setup/namespace.yaml", "setup/serviceaccount.yaml", "solution/solution.yaml"}
+	if len(plan.rewrites) != len(wantRewrites) {
+		t.Fatalf("rewrites=%v want %v", mapKeys(plan.rewrites), wantRewrites)
+	}
+	for _, rel := range wantRewrites {
+		if _, ok := plan.rewrites[rel]; !ok {
+			t.Fatalf("missing rewrite %q in %v", rel, mapKeys(plan.rewrites))
+		}
+	}
+
+	prepared, err := plan.materialize(filepath.Join(t.TempDir(), "challenges"))
+	if err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
+	if prepared.Namespace != newNamespace {
+		t.Fatalf("namespace=%q", prepared.Namespace)
+	}
+	if prepared.Challenge.Metadata.ID != id {
+		t.Fatalf("id=%q", prepared.Challenge.Metadata.ID)
+	}
+	if prepared.NamespaceObject.GetName() != newNamespace || prepared.NamespaceObject.GetKind() != "Namespace" {
+		t.Fatalf("namespace object=%+v", prepared.NamespaceObject.Object)
+	}
+	if strings.Contains(prepared.Challenge.Spec.Summary, oldNamespace) || !strings.Contains(prepared.Challenge.Spec.Summary, newNamespace) {
+		t.Errorf("summary = %q, want namespace %q only", prepared.Challenge.Spec.Summary, newNamespace)
+	}
+
+	wantChecks := []struct {
+		id, typ, apiVersion, kind, namespace, name, verb string
+	}{
+		{id: "serviceaccount-exists", typ: "resource_exists", apiVersion: "v1", kind: "ServiceAccount", namespace: newNamespace, name: "ci-runner"},
+		{id: "role-exists", typ: "resource_exists", apiVersion: "rbac.authorization.k8s.io/v1", kind: "Role", namespace: newNamespace, name: "deployment-reader"},
+		{id: "rolebinding-exists", typ: "resource_exists", apiVersion: "rbac.authorization.k8s.io/v1", kind: "RoleBinding", namespace: newNamespace, name: "deployment-reader-binding"},
+		{id: "deployment-get", typ: "rbac_can_i", apiVersion: "apps/v1", kind: "Deployment", namespace: newNamespace, verb: "get"},
+		{id: "deployment-list", typ: "rbac_can_i", apiVersion: "apps/v1", kind: "Deployment", namespace: newNamespace, verb: "list"},
+		{id: "deployment-watch", typ: "rbac_can_i", apiVersion: "apps/v1", kind: "Deployment", namespace: newNamespace, verb: "watch"},
+	}
+	if len(prepared.Challenge.Spec.Checks) != len(wantChecks) {
+		t.Fatalf("checks=%d want %d", len(prepared.Challenge.Spec.Checks), len(wantChecks))
+	}
+	for i, want := range wantChecks {
+		got := prepared.Challenge.Spec.Checks[i]
+		if got.ID != want.id || got.Type != want.typ ||
+			got.Resource.APIVersion != want.apiVersion || got.Resource.Kind != want.kind ||
+			got.Resource.Namespace != want.namespace || got.Resource.Name != want.name ||
+			got.Verb != want.verb {
+			t.Errorf("spec.checks[%d] = %+v, want %+v", i, got, want)
+		}
+		if strings.Contains(got.Message, oldNamespace) || !strings.Contains(got.Message, newNamespace) {
+			t.Errorf("spec.checks[%d].message = %q, want namespace %q only", i, got.Message, newNamespace)
+		}
+		if want.typ == "rbac_can_i" {
+			if got.Subject == nil {
+				t.Errorf("spec.checks[%d].subject is missing", i)
+				continue
+			}
+			if got.Subject.Kind != "ServiceAccount" || got.Subject.Name != "ci-runner" || got.Subject.Namespace != newNamespace {
+				t.Errorf("spec.checks[%d].subject = %+v, want ServiceAccount ci-runner in %q", i, got.Subject, newNamespace)
+			}
+		}
+	}
+
+	challengeYAML := readFileString(t, filepath.Join(prepared.Root, id, "challenge.yaml"))
+	if strings.Contains(challengeYAML, oldNamespace) || !strings.Contains(challengeYAML, newNamespace) {
+		t.Errorf("materialized challenge.yaml namespace remapping incomplete:\n%s", challengeYAML)
+	}
+
+	serviceAccountYAML := readFileString(t, filepath.Join(prepared.Root, id, "setup", "serviceaccount.yaml"))
+	if strings.Contains(serviceAccountYAML, oldNamespace) || !strings.Contains(serviceAccountYAML, newNamespace) {
+		t.Errorf("materialized ServiceAccount namespace remapping incomplete:\n%s", serviceAccountYAML)
+	}
+	serviceAccountDocs := decodeYAMLDocumentsForTest(t, []byte(serviceAccountYAML))
+	if len(serviceAccountDocs) != 1 {
+		t.Fatalf("ServiceAccount documents=%d want 1", len(serviceAccountDocs))
+	}
+	serviceAccountRoot := serviceAccountDocs[0].Content[0]
+	if name, err := scalarStringField(serviceAccountRoot, "metadata", "name"); err != nil || name != "ci-runner" {
+		t.Errorf("ServiceAccount metadata.name = %q (err=%v), want ci-runner", name, err)
+	}
+	if namespace, err := scalarStringField(serviceAccountRoot, "metadata", "namespace"); err != nil || namespace != newNamespace {
+		t.Errorf("ServiceAccount metadata.namespace = %q (err=%v), want %q", namespace, err, newNamespace)
+	}
+
+	solutionYAML := readFileString(t, filepath.Join(prepared.Root, id, "solution", "solution.yaml"))
+	if strings.Contains(solutionYAML, oldNamespace) || !strings.Contains(solutionYAML, newNamespace) {
+		t.Errorf("materialized solution namespace remapping incomplete:\n%s", solutionYAML)
+	}
+	solutionDocs := decodeYAMLDocumentsForTest(t, []byte(solutionYAML))
+	if len(solutionDocs) != 2 {
+		t.Fatalf("solution documents=%d want 2", len(solutionDocs))
+	}
+	roleRoot := solutionDocs[0].Content[0]
+	if name, err := scalarStringField(roleRoot, "metadata", "name"); err != nil || name != "deployment-reader" {
+		t.Errorf("Role metadata.name = %q (err=%v), want deployment-reader", name, err)
+	}
+	if namespace, err := scalarStringField(roleRoot, "metadata", "namespace"); err != nil || namespace != newNamespace {
+		t.Errorf("Role metadata.namespace = %q (err=%v), want %q", namespace, err, newNamespace)
+	}
+	rules, err := mappingField(roleRoot, "Role", "rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules.Content) != 1 {
+		t.Fatalf("Role rules=%d want 1", len(rules.Content))
+	}
+	wantRuleFields := []struct {
+		field  string
+		values []string
+	}{
+		{field: "apiGroups", values: []string{"apps"}},
+		{field: "resources", values: []string{"deployments"}},
+		{field: "verbs", values: []string{"get", "list", "watch"}},
+	}
+	for _, want := range wantRuleFields {
+		list, err := mappingField(rules.Content[0], "Role.rules[0]", want.field)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make([]string, 0, len(list.Content))
+		for _, item := range list.Content {
+			value, err := scalarString(item, "Role.rules[0]."+want.field)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, value)
+		}
+		if !reflect.DeepEqual(got, want.values) {
+			t.Errorf("Role.rules[0].%s = %v, want %v", want.field, got, want.values)
+		}
+	}
+	roleBindingRoot := solutionDocs[1].Content[0]
+	if name, err := scalarStringField(roleBindingRoot, "metadata", "name"); err != nil || name != "deployment-reader-binding" {
+		t.Errorf("RoleBinding metadata.name = %q (err=%v), want deployment-reader-binding", name, err)
+	}
+	if namespace, err := scalarStringField(roleBindingRoot, "metadata", "namespace"); err != nil || namespace != newNamespace {
+		t.Errorf("RoleBinding metadata.namespace = %q (err=%v), want %q", namespace, err, newNamespace)
+	}
+	wantRoleRef := map[string]string{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "deployment-reader"}
+	for key, want := range wantRoleRef {
+		if got, err := scalarStringField(roleBindingRoot, "roleRef", key); err != nil || got != want {
+			t.Errorf("RoleBinding roleRef.%s = %q (err=%v), want %q", key, got, err, want)
+		}
+	}
+	subjects, err := mappingField(roleBindingRoot, "RoleBinding", "subjects")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(subjects.Content) != 1 {
+		t.Fatalf("RoleBinding subjects=%d want 1", len(subjects.Content))
+	}
+	subject := subjects.Content[0]
+	if kind, err := scalarStringField(subject, "kind"); err != nil || kind != "ServiceAccount" {
+		t.Errorf("RoleBinding subjects[0].kind = %q (err=%v), want ServiceAccount", kind, err)
+	}
+	if name, err := scalarStringField(subject, "name"); err != nil || name != "ci-runner" {
+		t.Errorf("RoleBinding subjects[0].name = %q (err=%v), want ci-runner", name, err)
+	}
+	if namespace, err := scalarStringField(subject, "namespace"); err != nil || namespace != newNamespace {
+		t.Errorf("RoleBinding subjects[0].namespace = %q (err=%v), want %q", namespace, err, newNamespace)
+	}
+
+	if after := snapshotTree(t, sourceDir); !reflect.DeepEqual(before, after) {
+		t.Fatalf("source synthetic RBAC tree changed")
+	}
+}
+
+func TestPlanFixtureAcceptsEmptyServiceAccountSubjectAPIGroup(t *testing.T) {
+	const (
+		id           = "rbac-fixture-probe"
+		newNamespace = "ck-train-e2e-rbac-apigroup"
+	)
+	root := t.TempDir()
+	writeSyntheticRBACFixture(t, root, id)
+	path := filepath.Join(root, id, "solution", "solution.yaml")
+	overwriteFile(t, path, strings.Replace(readFileString(t, path),
+		"  - kind: ServiceAccount\n    name: ci-runner\n    namespace: exam-rbac\n",
+		"  - kind: ServiceAccount\n    name: ci-runner\n    namespace: exam-rbac\n    apiGroup: \"\"\n", 1))
+	plan, err := planFixture(fixtureOptions{ChallengesDir: root, ChallengeID: id, Namespace: newNamespace})
+	if err != nil {
+		t.Fatalf("planFixture: %v", err)
+	}
+	prepared, err := plan.materialize(filepath.Join(t.TempDir(), "challenges"))
+	if err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
+	solutionDocs := decodeYAMLDocumentsForTest(t, []byte(readFileString(t, filepath.Join(prepared.Root, id, "solution", "solution.yaml"))))
+	if len(solutionDocs) != 2 {
+		t.Fatalf("solution documents=%d want 2", len(solutionDocs))
+	}
+	subjects, err := mappingField(solutionDocs[1].Content[0], "RoleBinding", "subjects")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(subjects.Content) != 1 {
+		t.Fatalf("RoleBinding subjects=%d want 1", len(subjects.Content))
+	}
+	if apiGroup, err := scalarStringField(subjects.Content[0], "apiGroup"); err != nil || apiGroup != "" {
+		t.Errorf("RoleBinding subjects[0].apiGroup = %q (err=%v), want empty", apiGroup, err)
+	}
+	if namespace, err := scalarStringField(subjects.Content[0], "namespace"); err != nil || namespace != newNamespace {
+		t.Errorf("RoleBinding subjects[0].namespace = %q (err=%v), want %q", namespace, err, newNamespace)
+	}
+}
+
+func TestPlanFixtureAcceptsNamedRBACCanIResource(t *testing.T) {
+	const (
+		id           = "rbac-fixture-probe"
+		newNamespace = "ck-train-e2e-rbac-named"
+	)
+	root := t.TempDir()
+	writeSyntheticRBACFixture(t, root, id)
+	path := filepath.Join(root, id, "challenge.yaml")
+	overwriteFile(t, path, strings.Replace(readFileString(t, path),
+		"      resource:\n        apiVersion: apps/v1\n        kind: Deployment\n        namespace: exam-rbac\n      subject:",
+		"      resource:\n        apiVersion: apps/v1\n        kind: Deployment\n        namespace: exam-rbac\n        name: learner-deployment\n      subject:", 1))
+	plan, err := planFixture(fixtureOptions{ChallengesDir: root, ChallengeID: id, Namespace: newNamespace})
+	if err != nil {
+		t.Fatalf("planFixture: %v", err)
+	}
+	prepared, err := plan.materialize(filepath.Join(t.TempDir(), "challenges"))
+	if err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
+	if len(prepared.Challenge.Spec.Checks) != 6 {
+		t.Fatalf("checks=%d want 6", len(prepared.Challenge.Spec.Checks))
+	}
+	check := prepared.Challenge.Spec.Checks[3]
+	if check.ID != "deployment-get" || check.Resource.Name != "learner-deployment" || check.Resource.Namespace != newNamespace {
+		t.Errorf("spec.checks[3] = %+v, want deployment-get with named resource in %q", check, newNamespace)
+	}
+}
+
+func TestPlanFixtureRejectsInvalidRBACFixtures(t *testing.T) {
+	const (
+		id           = "rbac-fixture-probe"
+		newNamespace = "ck-train-e2e-rbac-reject"
+	)
+	type testCase struct {
+		name    string
+		mutate  func(t *testing.T, root string)
+		wantErr string
+	}
+	cases := []testCase{
+		{
+			name: "missing manifest namespace",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "setup", "serviceaccount.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path), "  namespace: exam-rbac\n", "", 1))
+			},
+			wantErr: "ServiceAccount.metadata.namespace is required",
+		},
+		{
+			name: "mismatched manifest namespace",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "solution", "solution.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"metadata:\n  name: deployment-reader\n  namespace: exam-rbac",
+					"metadata:\n  name: deployment-reader\n  namespace: other", 1))
+			},
+			wantErr: `Role references namespace "other" instead of the suite-owned "exam-rbac"`,
+		},
+		{
+			name: "service account subject in foreign namespace",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "solution", "solution.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"  - kind: ServiceAccount\n    name: ci-runner\n    namespace: exam-rbac\n",
+					"  - kind: ServiceAccount\n    name: ci-runner\n    namespace: other\n", 1))
+			},
+			wantErr: `subjects[0] references namespace "other" instead of the suite-owned "exam-rbac"`,
+		},
+		{
+			name: "empty subjects",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "solution", "solution.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"subjects:\n  - kind: ServiceAccount\n    name: ci-runner\n    namespace: exam-rbac\n",
+					"subjects: []\n", 1))
+			},
+			wantErr: "RoleBinding.subjects must not be empty",
+		},
+		{
+			name: "user subject mixed into subjects",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "solution", "solution.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"  - kind: ServiceAccount\n    name: ci-runner\n    namespace: exam-rbac\n",
+					"  - kind: ServiceAccount\n    name: ci-runner\n    namespace: exam-rbac\n  - kind: User\n    name: alice\n", 1))
+			},
+			wantErr: "RoleBinding.subjects[1].kind has an unsupported value",
+		},
+		{
+			name: "non-empty subject apiGroup",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "solution", "solution.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"  - kind: ServiceAccount\n    name: ci-runner\n    namespace: exam-rbac\n",
+					"  - kind: ServiceAccount\n    name: ci-runner\n    namespace: exam-rbac\n    apiGroup: rbac.authorization.k8s.io\n", 1))
+			},
+			wantErr: "RoleBinding.subjects[0].apiGroup has an unsupported value",
+		},
+		{
+			name: "roleRef kind ClusterRole",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "solution", "solution.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"roleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: Role",
+					"roleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: ClusterRole", 1))
+			},
+			wantErr: "RoleBinding.roleRef.kind has an unsupported value",
+		},
+		{
+			name: "ClusterRole manifest",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "solution", "solution.yaml")
+				overwriteFile(t, path, readFileString(t, path)+"\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: cluster-reader\n")
+			},
+			wantErr: "unsupported manifest rbac.authorization.k8s.io/v1/ClusterRole",
+		},
+		{
+			name: "ClusterRoleBinding manifest",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "solution", "solution.yaml")
+				overwriteFile(t, path, readFileString(t, path)+"\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata:\n  name: cluster-reader\n")
+			},
+			wantErr: "unsupported manifest rbac.authorization.k8s.io/v1/ClusterRoleBinding",
+		},
+		{
+			name: "role rule with unsupported key",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "solution", "solution.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"    resources:\n      - deployments\n",
+					"    resources:\n      - deployments\n    scope: namespaced\n", 1))
+			},
+			wantErr: "Role.rules[0].scope is unsupported",
+		},
+		{
+			name: "role rule with empty verbs",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "solution", "solution.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"    verbs:\n      - get\n      - list\n      - watch\n",
+					"    verbs: []\n", 1))
+			},
+			wantErr: "Role.rules[0].verbs must not be empty",
+		},
+		{
+			name: "resource_exists without name",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "challenge.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"        kind: ServiceAccount\n        namespace: exam-rbac\n        name: ci-runner\n",
+					"        kind: ServiceAccount\n        namespace: exam-rbac\n", 1))
+			},
+			wantErr: "resource kind and name are required",
+		},
+		{
+			name: "rbac_can_i with user subject",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "challenge.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"      subject:\n        kind: ServiceAccount\n        name: ci-runner\n        namespace: exam-rbac\n    - id: deployment-list",
+					"      subject:\n        kind: User\n        name: alice\n    - id: deployment-list", 1))
+			},
+			wantErr: `spec.checks[3] rbac_can_i requires a ServiceAccount subject, got kind "User"`,
+		},
+		{
+			name: "rbac_can_i without subject namespace",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "challenge.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"      subject:\n        kind: ServiceAccount\n        name: ci-runner\n        namespace: exam-rbac\n    - id: deployment-list",
+					"      subject:\n        kind: ServiceAccount\n        name: ci-runner\n    - id: deployment-list", 1))
+			},
+			wantErr: "subject.namespace is required for rbac_can_i ServiceAccount",
+		},
+		{
+			name: "rbac_can_i with foreign subject namespace",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "challenge.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"      subject:\n        kind: ServiceAccount\n        name: ci-runner\n        namespace: exam-rbac\n    - id: deployment-list",
+					"      subject:\n        kind: ServiceAccount\n        name: ci-runner\n        namespace: other\n    - id: deployment-list", 1))
+			},
+			wantErr: `spec.checks[3] check references namespace "other" instead of "exam-rbac"`,
+		},
+		{
+			name: "rbac_can_i without resource namespace",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "challenge.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"      resource:\n        apiVersion: apps/v1\n        kind: Deployment\n        namespace: exam-rbac\n      subject:\n        kind: ServiceAccount\n        name: ci-runner\n        namespace: exam-rbac\n    - id: deployment-list",
+					"      resource:\n        apiVersion: apps/v1\n        kind: Deployment\n      subject:\n        kind: ServiceAccount\n        name: ci-runner\n        namespace: exam-rbac\n    - id: deployment-list", 1))
+			},
+			wantErr: "spec.checks[3] check must bind to the suite-owned namespace",
+		},
+		{
+			name: "rbac_can_i with unsupported target kind",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "challenge.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"        apiVersion: apps/v1\n        kind: Deployment\n        namespace: exam-rbac\n",
+					"        apiVersion: v1\n        kind: Pod\n        namespace: exam-rbac\n", 1))
+			},
+			wantErr: "spec.checks[3] rbac_can_i uses unsupported check resource v1/Pod",
+		},
+		{
+			name: "ambiguous rbac_can_i resource name",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "challenge.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"      resource:\n        apiVersion: apps/v1\n        kind: Deployment\n        namespace: exam-rbac\n      subject:",
+					"      resource:\n        apiVersion: apps/v1\n        kind: Deployment\n        namespace: exam-rbac\n        name: exam-rbac-deployment\n      subject:", 1))
+			},
+			wantErr: "spec.checks[3] contains an ambiguous namespace reference",
+		},
+		{
+			name: "ambiguous roleRef name",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "solution", "solution.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"  name: deployment-reader\nsubjects:",
+					"  name: exam-rbac-reader\nsubjects:", 1))
+			},
+			wantErr: "contains an unsupported namespace reference",
+		},
+		{
+			name: "ambiguous annotation",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "setup", "serviceaccount.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"  name: ci-runner\n  namespace: exam-rbac\n",
+					"  name: ci-runner\n  namespace: exam-rbac\n  annotations:\n    note: exam-rbac-extra\n", 1))
+			},
+			wantErr: "contains an unsupported namespace reference",
+		},
+		{
+			name: "ambiguous verb",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "challenge.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path), "      verb: get\n", "      verb: exam-rbac\n", 1))
+			},
+			wantErr: "spec.checks[3] contains an ambiguous namespace reference",
+		},
+		{
+			name: "pod_ready on Role",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "challenge.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"    - id: role-exists\n      type: resource_exists\n      message:",
+					"    - id: role-exists\n      type: pod_ready\n      message:", 1))
+			},
+			wantErr: `spec.checks[1] check type "pod_ready" must be resource_exists for resource rbac.authorization.k8s.io/v1/Role`,
+		},
+		{
+			name: "field_equals on ServiceAccount",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "challenge.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"    - id: serviceaccount-exists\n      type: resource_exists\n      message: ServiceAccount ci-runner exists in exam-rbac.\n      resource:\n        apiVersion: v1\n        kind: ServiceAccount\n        namespace: exam-rbac\n        name: ci-runner\n",
+					"    - id: serviceaccount-exists\n      type: field_equals\n      message: ServiceAccount ci-runner exists in exam-rbac.\n      resource:\n        apiVersion: v1\n        kind: ServiceAccount\n        namespace: exam-rbac\n        name: ci-runner\n      field: metadata.name\n      value: ci-runner\n", 1))
+			},
+			wantErr: `spec.checks[0] check type "field_equals" must be resource_exists for resource v1/ServiceAccount`,
+		},
+		{
+			name: "deployment_available on RoleBinding",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "challenge.yaml")
+				content := readFileString(t, path)
+				content = strings.Replace(content,
+					"    - id: rolebinding-exists\n      type: resource_exists\n      message:",
+					"    - id: rolebinding-exists\n      type: deployment_available\n      message:", 1)
+				content = strings.Replace(content,
+					"        name: deployment-reader-binding\n    - id: deployment-get",
+					"        name: deployment-reader-binding\n      minAvailable: 1\n    - id: deployment-get", 1)
+				overwriteFile(t, path, content)
+			},
+			wantErr: `spec.checks[2] check type "deployment_available" must be resource_exists for resource rbac.authorization.k8s.io/v1/RoleBinding`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeSyntheticRBACFixture(t, root, id)
+			tc.mutate(t, root)
+			before := snapshotTree(t, filepath.Join(root, id))
+			_, err := planFixture(fixtureOptions{
+				ChallengesDir: root,
+				ChallengeID:   id,
+				Namespace:     newNamespace,
+			})
+			if err == nil {
+				t.Fatal("expected preflight rejection")
+			}
+			if tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("rejection error = %v, want %q", err, tc.wantErr)
+			}
+			after := snapshotTree(t, filepath.Join(root, id))
+			if !reflect.DeepEqual(before, after) {
+				t.Fatalf("rejection modified source tree")
+			}
+		})
+	}
+}
+
+func TestPlanFixtureRBACRoleResourceNames(t *testing.T) {
+	const (
+		id           = "rbac-fixture-probe"
+		oldNamespace = "exam-rbac"
+		newNamespace = "ck-train-e2e-rbac-resource-names"
+	)
+	root := t.TempDir()
+	writeSyntheticRBACFixture(t, root, id)
+	solution := filepath.Join(root, id, "solution", "solution.yaml")
+	overwriteFile(t, solution, strings.Replace(readFileString(t, solution),
+		"    verbs:\n      - get\n      - list\n      - watch\n",
+		"    verbs:\n      - get\n      - list\n      - watch\n    resourceNames:\n      - ci-runner\n", 1))
+	plan, err := planFixture(fixtureOptions{ChallengesDir: root, ChallengeID: id, Namespace: newNamespace})
+	if err != nil {
+		t.Fatalf("planFixture: %v", err)
+	}
+	prepared, err := plan.materialize(filepath.Join(t.TempDir(), "challenges"))
+	if err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
+	content := readFileString(t, filepath.Join(prepared.Root, id, "solution", "solution.yaml"))
+	if strings.Contains(content, oldNamespace) {
+		t.Fatalf("materialized solution still contains %q:\n%s", oldNamespace, content)
+	}
+	docs := decodeYAMLDocumentsForTest(t, []byte(content))
+	if len(docs) != 2 {
+		t.Fatalf("solution documents=%d want 2", len(docs))
+	}
+	rules, err := mappingField(docs[0].Content[0], "Role", "rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, err := mappingField(rules.Content[0], "Role.rules[0]", "resourceNames")
+	if err != nil {
+		t.Fatalf("Role.rules[0].resourceNames: %v", err)
+	}
+	if len(names.Content) != 1 {
+		t.Fatalf("Role.rules[0].resourceNames=%d want 1", len(names.Content))
+	}
+	got, err := scalarString(names.Content[0], "Role.rules[0].resourceNames[0]")
+	if err != nil || got != "ci-runner" {
+		t.Errorf("Role.rules[0].resourceNames[0] = %q (err=%v), want ci-runner", got, err)
+	}
+}
+
+func TestPlanFixtureRBACIndependentCheckNamespaces(t *testing.T) {
+	const (
+		id           = "rbac-fixture-probe"
+		oldNamespace = "exam-rbac"
+		newNamespace = "ck-train-e2e-rbac-namespaces"
+	)
+	root := t.TempDir()
+	writeSyntheticRBACFixture(t, root, id)
+	path := filepath.Join(root, id, "challenge.yaml")
+	overwriteFile(t, path, strings.Replace(readFileString(t, path),
+		"      subject:\n        kind: ServiceAccount\n        name: ci-runner\n        namespace: exam-rbac\n    - id: deployment-list",
+		"      subject:\n        kind: ServiceAccount\n        name: ci-runner\n        namespace: \"exam-rbac\"\n    - id: deployment-list", 1))
+	plan, err := planFixture(fixtureOptions{ChallengesDir: root, ChallengeID: id, Namespace: newNamespace})
+	if err != nil {
+		t.Fatalf("planFixture: %v", err)
+	}
+	prepared, err := plan.materialize(filepath.Join(t.TempDir(), "challenges"))
+	if err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
+	canICount := 0
+	for i, check := range prepared.Challenge.Spec.Checks {
+		if check.Type != "rbac_can_i" {
+			continue
+		}
+		canICount++
+		if check.Resource.Namespace != newNamespace {
+			t.Errorf("spec.checks[%d].resource.namespace = %q, want %q", i, check.Resource.Namespace, newNamespace)
+		}
+		if check.Subject == nil || check.Subject.Namespace != newNamespace {
+			t.Errorf("spec.checks[%d].subject = %+v, want namespace %q", i, check.Subject, newNamespace)
+		}
+	}
+	if canICount != 3 {
+		t.Fatalf("rbac_can_i checks=%d want 3", canICount)
+	}
+	content := readFileString(t, filepath.Join(prepared.Root, id, "challenge.yaml"))
+	if strings.Contains(content, oldNamespace) {
+		t.Fatalf("materialized challenge.yaml still contains %q:\n%s", oldNamespace, content)
+	}
+}
+
+func TestPlanFixtureRBACPathOrderIndependence(t *testing.T) {
+	const (
+		id           = "rbac-fixture-probe"
+		oldNamespace = "exam-rbac"
+		newNamespace = "ck-train-e2e-rbac-order"
+	)
+	root := t.TempDir()
+	writeSyntheticRBACFixture(t, root, id)
+	path := filepath.Join(root, id, "challenge.yaml")
+	overwriteFile(t, path, strings.Replace(readFileString(t, path),
+		"    apply:\n      - setup/namespace.yaml\n      - setup/serviceaccount.yaml\n",
+		"    apply:\n      - setup/serviceaccount.yaml\n      - setup/namespace.yaml\n", 1))
+	plan, err := planFixture(fixtureOptions{ChallengesDir: root, ChallengeID: id, Namespace: newNamespace})
+	if err != nil {
+		t.Fatalf("planFixture: %v", err)
+	}
+	prepared, err := plan.materialize(filepath.Join(t.TempDir(), "challenges"))
+	if err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
+	for _, rel := range []string{"challenge.yaml", "setup/namespace.yaml", "setup/serviceaccount.yaml", "solution/solution.yaml"} {
+		content := readFileString(t, filepath.Join(prepared.Root, id, filepath.FromSlash(rel)))
+		if strings.Contains(content, oldNamespace) || !strings.Contains(content, newNamespace) {
+			t.Errorf("materialized %s namespace remapping incomplete:\n%s", rel, content)
+		}
+	}
+	solutionDocs := decodeYAMLDocumentsForTest(t, []byte(readFileString(t, filepath.Join(prepared.Root, id, "solution", "solution.yaml"))))
+	if len(solutionDocs) != 2 {
+		t.Fatalf("solution documents=%d want 2", len(solutionDocs))
+	}
+	subjects, err := mappingField(solutionDocs[1].Content[0], "RoleBinding", "subjects")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if namespace, err := scalarStringField(subjects.Content[0], "namespace"); err != nil || namespace != newNamespace {
+		t.Errorf("RoleBinding subjects[0].namespace = %q (err=%v), want %q", namespace, err, newNamespace)
+	}
+}
+
+func TestPlanFixtureRejectsAdditionalRBACNamespaceReferences(t *testing.T) {
+	const (
+		id           = "rbac-fixture-probe"
+		newNamespace = "ck-train-e2e-rbac-more-reject"
+	)
+	type testCase struct {
+		name    string
+		mutate  func(t *testing.T, root string)
+		wantErr string
+	}
+	cases := []testCase{
+		{
+			name: "resource_exists ServiceAccount with foreign namespace",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "challenge.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"        kind: ServiceAccount\n        namespace: exam-rbac\n",
+					"        kind: ServiceAccount\n        namespace: other\n", 1))
+			},
+			wantErr: `spec.checks[0] check references namespace "other" instead of "exam-rbac"`,
+		},
+		{
+			name: "resource_exists Role with foreign namespace",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "challenge.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"        kind: Role\n        namespace: exam-rbac\n",
+					"        kind: Role\n        namespace: other\n", 1))
+			},
+			wantErr: `spec.checks[1] check references namespace "other" instead of "exam-rbac"`,
+		},
+		{
+			name: "resource_exists RoleBinding with foreign namespace",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "challenge.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"        kind: RoleBinding\n        namespace: exam-rbac\n",
+					"        kind: RoleBinding\n        namespace: other\n", 1))
+			},
+			wantErr: `spec.checks[2] check references namespace "other" instead of "exam-rbac"`,
+		},
+		{
+			name: "Role annotation with source namespace",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "solution", "solution.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"  name: deployment-reader\n  namespace: exam-rbac\n",
+					"  name: deployment-reader\n  namespace: exam-rbac\n  annotations:\n    owner: exam-rbac-team\n", 1))
+			},
+			wantErr: "contains an unsupported namespace reference",
+		},
+		{
+			name: "Role rule resources entry with source namespace",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "solution", "solution.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"    resources:\n      - deployments\n",
+					"    resources:\n      - exam-rbac-deployments\n", 1))
+			},
+			wantErr: "contains an unsupported namespace reference",
+		},
+		{
+			name: "Role rule resourceNames entry with source namespace",
+			mutate: func(t *testing.T, root string) {
+				path := filepath.Join(root, id, "solution", "solution.yaml")
+				overwriteFile(t, path, strings.Replace(readFileString(t, path),
+					"    verbs:\n      - get\n      - list\n      - watch\n",
+					"    verbs:\n      - get\n      - list\n      - watch\n    resourceNames:\n      - exam-rbac-runner\n", 1))
+			},
+			wantErr: "contains an unsupported namespace reference",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeSyntheticRBACFixture(t, root, id)
+			tc.mutate(t, root)
+			_, err := planFixture(fixtureOptions{
+				ChallengesDir: root,
+				ChallengeID:   id,
+				Namespace:     newNamespace,
+			})
+			if err == nil {
+				t.Fatal("expected preflight rejection")
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("rejection error = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestPlanFixtureAcceptsEmptyExistingSchemaLists(t *testing.T) {
+	root := copyShippedChallenge(t, "basic-workload")
+	path := filepath.Join(root, "basic-workload", "solution", "solution.yaml")
+	content := readFileString(t, path)
+	containersBefore := content
+	content = strings.Replace(content, "      containers:\n        - name: web\n          image: nginx:1.27\n          ports:\n            - containerPort: 80\n", "      containers: []\n", 1)
+	if content == containersBefore {
+		t.Fatal("containers replacement did not match the shipped basic-workload solution")
+	}
+	portsBefore := content
+	content = strings.Replace(content, "  ports:\n    - port: 80\n      targetPort: 80\n      protocol: TCP", "  ports: []", 1)
+	if content == portsBefore {
+		t.Fatal("ports replacement did not match the shipped basic-workload solution")
+	}
+	overwriteFile(t, path, content)
+	_, err := planFixture(fixtureOptions{
+		ChallengesDir: root,
+		ChallengeID:   "basic-workload",
+		Namespace:     "ck-train-e2e-empty-lists",
+	})
+	if err != nil {
+		t.Fatalf("planFixture with empty existing schema lists: %v", err)
 	}
 }
 
@@ -1293,8 +2197,9 @@ func TestPlanFixtureLocalizedText(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, original := range map[string]string{
-		"basic-workload":    "exam-basic",
-		"broken-deployment": "exam-repair",
+		"basic-workload":       "exam-basic",
+		"broken-deployment":    "exam-repair",
+		"rbac-service-account": "exam-rbac",
 	} {
 		t.Run(id, func(t *testing.T) {
 			source, ok := registry.Get(id)
@@ -1413,7 +2318,7 @@ func TestShippedChallengesHaveSingleTextPerLanguage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"basic-workload", "broken-deployment"} {
+	for _, id := range []string{"basic-workload", "broken-deployment", "rbac-service-account"} {
 		t.Run(id, func(t *testing.T) {
 			var raw challenges.Challenge
 			content, err := os.ReadFile(filepath.Join(root, id, "challenge.yaml")) //nolint:gosec // path is a shipped challenge fixture in the repository.
@@ -1491,6 +2396,7 @@ func TestShippedChallengesHaveSingleTextPerLanguage(t *testing.T) {
 func TestShippedChallengesPreserveStructure(t *testing.T) {
 	type wantCheck struct {
 		id, typ, apiVersion, kind, namespace, name, field, value, container string
+		verb, subjectKind, subjectName, subjectNamespace                    string
 		port, targetPort, minAvailable                                      int32
 	}
 	want := map[string]struct {
@@ -1527,6 +2433,21 @@ func TestShippedChallengesPreserveStructure(t *testing.T) {
 				{id: "container-image", typ: "container_image", apiVersion: "apps/v1", kind: "Deployment", namespace: "exam-repair", name: "portal", container: "portal", value: "nginx:1.27"},
 				{id: "deployment-replicas", typ: "field_equals", apiVersion: "apps/v1", kind: "Deployment", namespace: "exam-repair", name: "portal", field: "spec.replicas", value: "2"},
 				{id: "deployment-available", typ: "deployment_available", apiVersion: "apps/v1", kind: "Deployment", namespace: "exam-repair", name: "portal", minAvailable: 2},
+			},
+		},
+		"rbac-service-account": {
+			id: "rbac-service-account", difficulty: "intermediate", cluster: "kind",
+			tags:         []string{"cka", "ckad", "rbac", "serviceaccount"},
+			setupApply:   []string{"setup/namespace.yaml", "setup/serviceaccount.yaml"},
+			resetDelete:  []string{"solution/solution.yaml", "setup/serviceaccount.yaml", "setup/namespace.yaml"},
+			solutionFile: "solution/solution.yaml",
+			checks: []wantCheck{
+				{id: "serviceaccount-exists", typ: "resource_exists", apiVersion: "v1", kind: "ServiceAccount", namespace: "exam-rbac", name: "ci-runner"},
+				{id: "role-exists", typ: "resource_exists", apiVersion: "rbac.authorization.k8s.io/v1", kind: "Role", namespace: "exam-rbac", name: "deployment-reader"},
+				{id: "rolebinding-exists", typ: "resource_exists", apiVersion: "rbac.authorization.k8s.io/v1", kind: "RoleBinding", namespace: "exam-rbac", name: "deployment-reader-binding"},
+				{id: "deployment-get", typ: "rbac_can_i", apiVersion: "apps/v1", kind: "Deployment", namespace: "exam-rbac", verb: "get", subjectKind: "ServiceAccount", subjectName: "ci-runner", subjectNamespace: "exam-rbac"},
+				{id: "deployment-list", typ: "rbac_can_i", apiVersion: "apps/v1", kind: "Deployment", namespace: "exam-rbac", verb: "list", subjectKind: "ServiceAccount", subjectName: "ci-runner", subjectNamespace: "exam-rbac"},
+				{id: "deployment-watch", typ: "rbac_can_i", apiVersion: "apps/v1", kind: "Deployment", namespace: "exam-rbac", verb: "watch", subjectKind: "ServiceAccount", subjectName: "ci-runner", subjectNamespace: "exam-rbac"},
 			},
 		},
 	}
@@ -1567,11 +2488,17 @@ func TestShippedChallengesPreserveStructure(t *testing.T) {
 				if check.Value != nil {
 					gotValue = fmt.Sprint(check.Value)
 				}
+				var gotSubject challenges.SubjectRef
+				if check.Subject != nil {
+					gotSubject = *check.Subject
+				}
 				if check.ID != w.id || check.Type != w.typ ||
 					check.Resource.APIVersion != w.apiVersion || check.Resource.Kind != w.kind ||
 					check.Resource.Namespace != w.namespace || check.Resource.Name != w.name ||
 					check.Field != w.field || gotValue != w.value || check.Container != w.container ||
-					check.Port != w.port || check.TargetPort != w.targetPort || check.MinAvailable != w.minAvailable {
+					check.Port != w.port || check.TargetPort != w.targetPort || check.MinAvailable != w.minAvailable ||
+					check.Verb != w.verb || gotSubject.Kind != w.subjectKind ||
+					gotSubject.Name != w.subjectName || gotSubject.Namespace != w.subjectNamespace {
 					t.Errorf("spec.checks[%d] = %+v, want %+v", i, check, w)
 				}
 			}
@@ -1601,7 +2528,7 @@ func TestShippedChallengesRenderLocaleMapsAndPreserveEnglishProgress(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := []string{"basic-workload", "broken-deployment"}
+	ids := []string{"basic-workload", "broken-deployment", "rbac-service-account"}
 	progressPath := filepath.Join(t.TempDir(), "progress.json")
 	store, err := progress.NewStore(progressPath)
 	if err != nil {
@@ -1690,6 +2617,308 @@ func TestShippedChallengesRenderLocaleMapsAndPreserveEnglishProgress(t *testing.
 			}
 			if german := check.MessageI18n["de"]; german != check.MessageI18n["en"] && strings.Contains(string(saved), german) {
 				t.Errorf("progress file stored German message %q", german)
+			}
+		}
+	}
+}
+
+func TestShippedRBACServiceAccountFixtureRemapping(t *testing.T) {
+	const (
+		id           = "rbac-service-account"
+		oldNamespace = "exam-rbac"
+		newNamespace = "ck-train-e2e-rbac-shipped"
+	)
+	root := filepath.Join(repoRootForTest(t), "challenges")
+	sourceDir := filepath.Join(root, id)
+	before := snapshotTree(t, sourceDir)
+
+	plan, err := planFixture(fixtureOptions{ChallengesDir: root, ChallengeID: id, Namespace: newNamespace})
+	if err != nil {
+		t.Fatalf("planFixture: %v", err)
+	}
+	wantRewrites := []string{"challenge.yaml", "setup/namespace.yaml", "setup/serviceaccount.yaml", "solution/solution.yaml"}
+	if len(plan.rewrites) != len(wantRewrites) {
+		t.Fatalf("rewrites=%v want %v", mapKeys(plan.rewrites), wantRewrites)
+	}
+	for _, rel := range wantRewrites {
+		if _, ok := plan.rewrites[rel]; !ok {
+			t.Fatalf("missing rewrite %q in %v", rel, mapKeys(plan.rewrites))
+		}
+	}
+
+	prepared, err := plan.materialize(filepath.Join(t.TempDir(), "challenges"))
+	if err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
+	materializedDir := filepath.Join(prepared.Root, id)
+	for rel := range snapshotTree(t, materializedDir) {
+		content := readFileString(t, filepath.Join(materializedDir, filepath.FromSlash(rel)))
+		if strings.Contains(content, oldNamespace) {
+			t.Errorf("materialized %s retained %q:\n%s", rel, oldNamespace, content)
+		}
+	}
+	c := prepared.Challenge
+	if !reflect.DeepEqual(c.Spec.Setup.Apply, []string{"setup/namespace.yaml", "setup/serviceaccount.yaml"}) {
+		t.Errorf("setup.apply = %v", c.Spec.Setup.Apply)
+	}
+	if !reflect.DeepEqual(c.Spec.Reset.Delete, []string{"solution/solution.yaml", "setup/serviceaccount.yaml", "setup/namespace.yaml"}) {
+		t.Errorf("reset.delete = %v", c.Spec.Reset.Delete)
+	}
+	wantHintShapes := []string{
+		"kubectl create role <name> --verb=<verbs> --resource=<resource>.<group> -n <namespace>",
+		"kubectl create rolebinding <name> --role=<role> --serviceaccount=<namespace>:<name> -n <namespace>",
+	}
+	for _, locale := range []string{"de", "en"} {
+		steps := c.Spec.InstructionsI18n[locale]
+		requireRemappedNamespace(t, "instructions."+locale, strings.Join(steps, "\n"), oldNamespace, newNamespace)
+		for i, step := range steps {
+			standalone := false
+			for _, word := range strings.Fields(step) {
+				if strings.Trim(word, ".,;:!?()[]`\"'") == newNamespace {
+					standalone = true
+					break
+				}
+			}
+			if !standalone {
+				t.Errorf("instructions.%s[%d] = %q, want standalone namespace %q", locale, i, step, newNamespace)
+			}
+		}
+		for i, hint := range c.Spec.Hints {
+			if strings.Contains(hint.TitleI18n[locale], oldNamespace) {
+				t.Errorf("hints[%d].titleI18n.%s retained %q: %q", i, locale, oldNamespace, hint.TitleI18n[locale])
+			}
+			text := hint.TextI18n[locale]
+			if strings.Contains(text, oldNamespace) {
+				t.Errorf("hints[%d].textI18n.%s retained %q: %q", i, locale, oldNamespace, text)
+			}
+		}
+		for _, shape := range wantHintShapes {
+			found := false
+			for _, hint := range c.Spec.Hints {
+				if strings.Contains(hint.TextI18n[locale], shape) {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("hints.%s missing command shape %q", locale, shape)
+			}
+		}
+	}
+
+	solutionYAML := readFileString(t, filepath.Join(materializedDir, "solution", "solution.yaml"))
+	solutionDocs := decodeYAMLDocumentsForTest(t, []byte(solutionYAML))
+	if len(solutionDocs) != 2 {
+		t.Fatalf("solution documents=%d want 2", len(solutionDocs))
+	}
+	roleRoot := solutionDocs[0].Content[0]
+	rules, err := mappingField(roleRoot, "Role", "rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules.Content) != 1 {
+		t.Fatalf("Role rules=%d want 1", len(rules.Content))
+	}
+	for _, want := range []struct {
+		field  string
+		values []string
+	}{
+		{field: "apiGroups", values: []string{"apps"}},
+		{field: "resources", values: []string{"deployments"}},
+		{field: "verbs", values: []string{"get", "list", "watch"}},
+	} {
+		list, err := mappingField(rules.Content[0], "Role.rules[0]", want.field)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make([]string, 0, len(list.Content))
+		for _, item := range list.Content {
+			value, err := scalarString(item, "Role.rules[0]."+want.field)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, value)
+		}
+		if !reflect.DeepEqual(got, want.values) {
+			t.Errorf("Role.rules[0].%s = %v, want %v", want.field, got, want.values)
+		}
+	}
+	roleBindingRoot := solutionDocs[1].Content[0]
+	for key, want := range map[string]string{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "deployment-reader"} {
+		if got, err := scalarStringField(roleBindingRoot, "roleRef", key); err != nil || got != want {
+			t.Errorf("RoleBinding roleRef.%s = %q (err=%v), want %q", key, got, err, want)
+		}
+	}
+	subjects, err := mappingField(roleBindingRoot, "RoleBinding", "subjects")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(subjects.Content) != 1 {
+		t.Fatalf("RoleBinding subjects=%d want 1", len(subjects.Content))
+	}
+	subject := subjects.Content[0]
+	if kind, err := scalarStringField(subject, "kind"); err != nil || kind != "ServiceAccount" {
+		t.Errorf("RoleBinding subjects[0].kind = %q (err=%v), want ServiceAccount", kind, err)
+	}
+	if name, err := scalarStringField(subject, "name"); err != nil || name != "ci-runner" {
+		t.Errorf("RoleBinding subjects[0].name = %q (err=%v), want ci-runner", name, err)
+	}
+	if subjectNamespace, err := scalarStringField(subject, "namespace"); err != nil || subjectNamespace != newNamespace {
+		t.Errorf("RoleBinding subjects[0].namespace = %q (err=%v), want %q", subjectNamespace, err, newNamespace)
+	}
+	wantCheckIDs := []string{"serviceaccount-exists", "role-exists", "rolebinding-exists", "deployment-get", "deployment-list", "deployment-watch"}
+	if len(c.Spec.Checks) != len(wantCheckIDs) {
+		t.Fatalf("checks=%d want %d", len(c.Spec.Checks), len(wantCheckIDs))
+	}
+	wantVerbs := map[string]string{"deployment-get": "get", "deployment-list": "list", "deployment-watch": "watch"}
+	for i, check := range c.Spec.Checks {
+		if check.ID != wantCheckIDs[i] {
+			t.Errorf("checks[%d].id = %q, want %q", i, check.ID, wantCheckIDs[i])
+		}
+		if check.Resource.Namespace != newNamespace {
+			t.Errorf("checks[%d].resource.namespace = %q, want %q", i, check.Resource.Namespace, newNamespace)
+		}
+		for _, locale := range []string{"de", "en"} {
+			requireRemappedNamespace(t, fmt.Sprintf("checks[%d].messageI18n.%s", i, locale), check.MessageI18n[locale], oldNamespace, newNamespace)
+		}
+		if verb, ok := wantVerbs[check.ID]; ok {
+			if check.Type != "rbac_can_i" || check.Verb != verb {
+				t.Errorf("checks[%d] = %+v, want rbac_can_i with verb %q", i, check, verb)
+			}
+			if check.Resource.Name != "" {
+				t.Errorf("checks[%d].resource.name = %q, want empty", i, check.Resource.Name)
+			}
+			if check.Subject == nil || check.Subject.Kind != "ServiceAccount" || check.Subject.Name != "ci-runner" || check.Subject.Namespace != newNamespace {
+				t.Errorf("checks[%d].subject = %+v, want ServiceAccount ci-runner in %q", i, check.Subject, newNamespace)
+			}
+		}
+	}
+	if after := snapshotTree(t, sourceDir); !reflect.DeepEqual(before, after) {
+		t.Fatal("source challenge tree was modified")
+	}
+}
+
+func TestShippedRBACServiceAccountMediaGuard(t *testing.T) {
+	const (
+		id           = "rbac-service-account"
+		newNamespace = "ck-train-e2e-rbac-guard"
+		expectedURL  = "http://127.0.0.1:8080/challenges/" + id
+	)
+	root := filepath.Join(repoRootForTest(t), "challenges")
+	plan, err := planFixture(fixtureOptions{ChallengesDir: root, ChallengeID: id, Namespace: newNamespace})
+	if err != nil {
+		t.Fatalf("planFixture: %v", err)
+	}
+	prepared, err := plan.materialize(filepath.Join(t.TempDir(), "challenges"))
+	if err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
+	cases, err := discoverFeatureCases(filepath.Join(repoRootForTest(t), "internal", "e2e", "features"))
+	if err != nil {
+		t.Fatalf("discoverFeatureCases: %v", err)
+	}
+	var cliCase *caseSpec
+	for _, item := range cases {
+		if item.ChallengeID == id && item.Channel == "CLI" {
+			cliCase = item
+		}
+	}
+	if cliCase == nil {
+		t.Fatalf("missing CLI feature case for %q", id)
+	}
+	wantRows := []string{
+		"command",
+		"kubectl create role deployment-reader --verb=get,list,watch --resource=deployments.apps -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+	}
+	if !reflect.DeepEqual(cliCase.CommandRows, wantRows) {
+		t.Fatalf("command rows = %v, want %v", cliCase.CommandRows, wantRows)
+	}
+	if !cliCase.HasBaseline || !reflect.DeepEqual(cliCase.BaselineIDs, []string{"serviceaccount-exists"}) {
+		t.Fatalf("baseline = %v (hasBaseline=%v), want [serviceaccount-exists]", cliCase.BaselineIDs, cliCase.HasBaseline)
+	}
+	commands, err := validateCommandTable(cliCase.CommandRows, newNamespace)
+	if err != nil {
+		t.Fatalf("validateCommandTable: %v", err)
+	}
+	if len(commands) != 2 {
+		t.Fatalf("commands=%d want 2", len(commands))
+	}
+
+	for _, locale := range []string{guiLocale, "en"} {
+		t.Run(locale, func(t *testing.T) {
+			localized := localizedGUIChallenge(prepared.Challenge, locale)
+			env := channelEnv{
+				ChallengeTitle:   localized.Title,
+				ChallengeSummary: localized.Summary,
+				Instructions:     localized.Instructions,
+				HintTitles:       localized.HintTitles,
+				ExpectedChecks:   localized.Checks,
+				Commands:         commands,
+			}
+			guard := buildMediaGuard(expectedURL, env)
+			guard.ObserveNavigation(expectedURL, 200)
+			lines := append([]string{localized.Title, localized.Summary}, localized.Instructions...)
+			lines = append(lines, localized.HintTitles...)
+			for _, check := range localized.Checks {
+				lines = append(lines, check.Message)
+			}
+			for _, verb := range []string{"get", "list", "watch"} {
+				lines = append(lines, "ServiceAccount "+newNamespace+"/ci-runner darf "+verb+
+					" nicht auf deployments.apps in Namespace "+newNamespace)
+			}
+			lines = append(lines,
+				"role.rbac.authorization.k8s.io/deployment-reader created",
+				"rolebinding.rbac.authorization.k8s.io/deployment-reader-binding created",
+				"Role/deployment-reader fehlt",
+				"RoleBinding/deployment-reader-binding fehlt",
+			)
+			for _, line := range lines {
+				guard.ObserveVisibleLine(line)
+			}
+			if !guard.Eligible() {
+				t.Fatalf("expected shipped RBAC text eligible: %s", guard.Reason())
+			}
+			rejected := buildMediaGuard(expectedURL, env)
+			rejected.ObserveNavigation(expectedURL, 200)
+			rejected.ObserveVisibleLine("role.rbac.authorization.k8s.io/other created")
+			if rejected.Eligible() || rejected.Reason() != "sensitive_content" {
+				t.Fatalf("untrusted authorization line not rejected: eligible=%v reason=%q", rejected.Eligible(), rejected.Reason())
+			}
+		})
+	}
+}
+
+func TestShippedChallengesLearnerTextHasNoSensitiveMarkers(t *testing.T) {
+	root := filepath.Join(repoRootForTest(t), "challenges")
+	registry, err := challenges.LoadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range registry.List() {
+		texts := map[string]challenges.LocalizedText{
+			"metadata.titleI18n":            c.Metadata.TitleI18n,
+			"spec.summaryI18n":              c.Spec.SummaryI18n,
+			"spec.solution.explanationI18n": c.Spec.Solution.ExplanationI18n,
+		}
+		for i, hint := range c.Spec.Hints {
+			texts[fmt.Sprintf("spec.hints[%d].titleI18n", i)] = hint.TitleI18n
+			texts[fmt.Sprintf("spec.hints[%d].textI18n", i)] = hint.TextI18n
+		}
+		for i, check := range c.Spec.Checks {
+			texts[fmt.Sprintf("spec.checks[%d].messageI18n", i)] = check.MessageI18n
+		}
+		for path, translations := range texts {
+			for locale, text := range translations {
+				if isSensitiveVisibleText(text) {
+					t.Errorf("%s %s in %s contains a sensitive marker", c.Metadata.ID, path, locale)
+				}
+			}
+		}
+		for locale, steps := range c.Spec.InstructionsI18n {
+			for i, step := range steps {
+				if isSensitiveVisibleText(step) {
+					t.Errorf("%s spec.instructionsI18n.%s[%d] contains a sensitive marker", c.Metadata.ID, locale, i)
+				}
 			}
 		}
 	}

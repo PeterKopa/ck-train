@@ -929,6 +929,565 @@ func TestGUIMediaGuardAllowsFixtureAndVerifierText(t *testing.T) {
 	}
 }
 
+func TestGUIMediaGuardAllowsRBACCommandOutputLines(t *testing.T) {
+	const (
+		expectedURL = "http://127.0.0.1:8080/challenges/rbac"
+		namespace   = "ck-train-e2e-rbac"
+		roleLine    = "role.rbac.authorization.k8s.io/deployment-reader created"
+		bindingLine = "rolebinding.rbac.authorization.k8s.io/deployment-reader-binding created"
+	)
+	roleCommand := command{
+		ExpandedText: "kubectl create role deployment-reader --verb=get,list,watch --resource=deployments.apps -n " + namespace,
+		Argv:         []string{"create", "role", "deployment-reader", "--verb=get,list,watch", "--resource=deployments.apps", "-n", namespace},
+	}
+	bindingCommand := command{
+		ExpandedText: "kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount=" + namespace + ":ci-runner -n " + namespace,
+		Argv:         []string{"create", "rolebinding", "deployment-reader-binding", "--role=deployment-reader", "--serviceaccount=" + namespace + ":ci-runner", "-n", namespace},
+	}
+	env := channelEnv{Commands: []command{roleCommand, bindingCommand}}
+
+	t.Run("visible text admits success lines", func(t *testing.T) {
+		guard := buildMediaGuard(expectedURL, env)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObserveVisibleLine(roleLine)
+		guard.ObserveVisibleLine(bindingLine)
+		if !guard.Eligible() {
+			t.Fatalf("expected RBAC success lines eligible: %s", guard.Reason())
+		}
+	})
+
+	t.Run("pty observer admits CRLF success lines", func(t *testing.T) {
+		guard := buildMediaGuard(expectedURL, env)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObservePTYBinary([]byte(roleLine + "\r\n"))
+		guard.ObservePTYBinary([]byte(bindingLine + "\r\n"))
+		guard.FinishPTY()
+		if !guard.Eligible() {
+			t.Fatalf("expected PTY RBAC success lines eligible: %s", guard.Reason())
+		}
+	})
+
+	rejectedCases := []struct {
+		name string
+		env  channelEnv
+		line string
+	}{
+		{
+			name: "altered resource prefix",
+			env:  env,
+			line: "role.authorization.k8s.io/deployment-reader created",
+		},
+		{
+			name: "cluster-scoped resource prefix",
+			env:  env,
+			line: "clusterrole.rbac.authorization.k8s.io/deployment-reader created",
+		},
+		{
+			name: "unsafe role name",
+			env: channelEnv{Commands: []command{{
+				ExpandedText: "kubectl create role bad:name --verb=get --resource=pods -n " + namespace,
+				Argv:         []string{"create", "role", "bad:name", "--verb=get", "--resource=pods", "-n", namespace},
+			}}},
+			line: "role.rbac.authorization.k8s.io/bad:name created",
+		},
+		{
+			name: "unsafe rolebinding name",
+			env: channelEnv{Commands: []command{{
+				ExpandedText: "kubectl create rolebinding bad:name --role=deployment-reader --serviceaccount=" + namespace + ":ci-runner -n " + namespace,
+				Argv:         []string{"create", "rolebinding", "bad:name", "--role=deployment-reader", "--serviceaccount=" + namespace + ":ci-runner", "-n", namespace},
+			}}},
+			line: "rolebinding.rbac.authorization.k8s.io/bad:name created",
+		},
+		{
+			name: "unlisted RBAC command family",
+			env: channelEnv{Commands: []command{{
+				ExpandedText: "kubectl create clusterrole deployment-reader -n " + namespace,
+				Argv:         []string{"create", "clusterrole", "deployment-reader", "-n", namespace},
+			}}},
+			line: "clusterrole.rbac.authorization.k8s.io/deployment-reader created",
+		},
+	}
+	for _, tc := range rejectedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			guard := buildMediaGuard(expectedURL, tc.env)
+			guard.ObserveNavigation(expectedURL, 200)
+			guard.ObserveVisibleLine("ck-train>")
+			guard.ObserveVisibleLine(tc.line)
+			if guard.Eligible() || guard.Reason() != "sensitive_content" {
+				t.Fatalf("line %q not rejected: eligible=%v reason=%q", tc.line, guard.Eligible(), guard.Reason())
+			}
+		})
+	}
+}
+
+func TestGUIMediaGuardAllowsRBACDenialDetails(t *testing.T) {
+	const (
+		expectedURL = "http://127.0.0.1:8080/challenges/rbac"
+		namespace   = "ck-train-e2e-rbac"
+	)
+	detail := func(verb, target, resourceNamespace string) string {
+		return "ServiceAccount " + namespace + "/ci-runner darf " + verb +
+			" nicht auf " + target + " in Namespace " + resourceNamespace
+	}
+	canICheck := func(id, verb string) challenges.Check {
+		return challenges.Check{
+			ID:      id,
+			Type:    "rbac_can_i",
+			Message: "Zugriff " + id + " pruefen.",
+			Verb:    verb,
+			Subject: &challenges.SubjectRef{Kind: "ServiceAccount", Name: "ci-runner", Namespace: namespace},
+			Resource: challenges.ResourceRef{
+				APIVersion: "apps/v1",
+				Kind:       "Deployment",
+				Namespace:  namespace,
+			},
+		}
+	}
+	env := channelEnv{
+		ExpectedChecks: []challenges.Check{
+			canICheck("can-get", "get"),
+			canICheck("can-list", "list"),
+			canICheck("can-watch", "watch"),
+		},
+	}
+
+	t.Run("expected denial details admitted", func(t *testing.T) {
+		guard := buildMediaGuard(expectedURL, env)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		for _, verb := range []string{"get", "list", "watch"} {
+			guard.ObserveVisibleLine(detail(verb, "deployments.apps", namespace))
+		}
+		if !guard.Eligible() {
+			t.Fatalf("expected RBAC denial details eligible: %s", guard.Reason())
+		}
+	})
+
+	rejectedCases := []struct {
+		name string
+		env  channelEnv
+		line string
+	}{
+		{
+			name: "truncated detail",
+			env:  env,
+			line: "ServiceAccount " + namespace + "/ci-runner darf get nicht auf deployments.apps",
+		},
+		{
+			name: "mismatched subject namespace",
+			env:  env,
+			line: "ServiceAccount other/ci-runner darf get nicht auf deployments.apps in Namespace " + namespace,
+		},
+		{
+			name: "mismatched target namespace",
+			env:  env,
+			line: detail("get", "deployments.apps", "other"),
+		},
+		{
+			name: "mismatched verb",
+			env:  env,
+			line: detail("delete", "deployments.apps", namespace),
+		},
+		{
+			name: "reason suffix",
+			env:  env,
+			line: detail("get", "deployments.apps", namespace) + " (Forbidden)",
+		},
+		{
+			name: "resource name suffix when unset",
+			env:  env,
+			line: detail("get", "deployments.apps/demo", namespace),
+		},
+	}
+	for _, tc := range rejectedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			guard := buildMediaGuard(expectedURL, tc.env)
+			guard.ObserveNavigation(expectedURL, 200)
+			guard.ObserveVisibleLine("ck-train>")
+			guard.ObserveVisibleLine(tc.line)
+			if guard.Eligible() || guard.Reason() != "unknown_visible_text" {
+				t.Fatalf("detail %q not rejected: eligible=%v reason=%q", tc.line, guard.Eligible(), guard.Reason())
+			}
+		})
+	}
+
+	t.Run("named resource detail requires name form", func(t *testing.T) {
+		named := canICheck("can-get-named", "get")
+		named.Resource.Name = "demo"
+		namedEnv := channelEnv{ExpectedChecks: []challenges.Check{named}}
+		guard := buildMediaGuard(expectedURL, namedEnv)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObserveVisibleLine(detail("get", "deployments.apps/demo", namespace))
+		if !guard.Eligible() {
+			t.Fatalf("named RBAC denial detail rejected: %s", guard.Reason())
+		}
+
+		missingName := buildMediaGuard(expectedURL, namedEnv)
+		missingName.ObserveNavigation(expectedURL, 200)
+		missingName.ObserveVisibleLine("ck-train>")
+		missingName.ObserveVisibleLine(detail("get", "deployments.apps", namespace))
+		if missingName.Eligible() || missingName.Reason() != "unknown_visible_text" {
+			t.Fatalf("unnamed form admitted for named check: eligible=%v reason=%q", missingName.Eligible(), missingName.Reason())
+		}
+	})
+
+	t.Run("whitespace-only resource name yields unnamed form", func(t *testing.T) {
+		whitespace := canICheck("can-get-whitespace", "get")
+		whitespace.Resource.Name = "   "
+		whitespaceEnv := channelEnv{ExpectedChecks: []challenges.Check{whitespace}}
+		guard := buildMediaGuard(expectedURL, whitespaceEnv)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObserveVisibleLine(detail("get", "deployments.apps", namespace))
+		if !guard.Eligible() {
+			t.Fatalf("unnamed RBAC denial detail rejected for whitespace-only resource name: %s", guard.Reason())
+		}
+
+		namedWhitespace := buildMediaGuard(expectedURL, whitespaceEnv)
+		namedWhitespace.ObserveNavigation(expectedURL, 200)
+		namedWhitespace.ObserveVisibleLine("ck-train>")
+		namedWhitespace.ObserveVisibleLine(detail("get", "deployments.apps/   ", namespace))
+		if namedWhitespace.Eligible() || namedWhitespace.Reason() != "unknown_visible_text" {
+			t.Fatalf("whitespace resource name form admitted: eligible=%v reason=%q", namedWhitespace.Eligible(), namedWhitespace.Reason())
+		}
+	})
+
+	t.Run("other subject or target kinds have no pattern", func(t *testing.T) {
+		otherEnv := channelEnv{ExpectedChecks: []challenges.Check{
+			{
+				ID:      "can-get-user",
+				Type:    "rbac_can_i",
+				Message: "Zugriff can-get-user pruefen.",
+				Verb:    "get",
+				Subject: &challenges.SubjectRef{Kind: "User", Name: "alice"},
+				Resource: challenges.ResourceRef{
+					APIVersion: "apps/v1",
+					Kind:       "Deployment",
+					Namespace:  namespace,
+				},
+			},
+			{
+				ID:      "can-get-configmap",
+				Type:    "rbac_can_i",
+				Message: "Zugriff can-get-configmap pruefen.",
+				Verb:    "get",
+				Subject: &challenges.SubjectRef{Kind: "ServiceAccount", Name: "ci-runner", Namespace: namespace},
+				Resource: challenges.ResourceRef{
+					APIVersion: "v1",
+					Kind:       "ConfigMap",
+					Namespace:  namespace,
+				},
+			},
+		}}
+		for _, line := range []string{
+			"User alice darf get nicht auf deployments.apps in Namespace " + namespace,
+			detail("get", "configmaps", namespace),
+			detail("get", "deployments.apps", namespace),
+		} {
+			guard := buildMediaGuard(expectedURL, otherEnv)
+			guard.ObserveNavigation(expectedURL, 200)
+			guard.ObserveVisibleLine("ck-train>")
+			guard.ObserveVisibleLine(line)
+			if guard.Eligible() || guard.Reason() != "unknown_visible_text" {
+				t.Fatalf("detail %q for unlisted shape admitted: eligible=%v reason=%q", line, guard.Eligible(), guard.Reason())
+			}
+		}
+	})
+}
+
+func TestGUIMediaGuardRBACTrustBoundary(t *testing.T) {
+	const (
+		expectedURL = "http://127.0.0.1:8080/challenges/rbac"
+		namespace   = "ck-train-e2e-rbac"
+		roleLine    = "role.rbac.authorization.k8s.io/deployment-reader created"
+	)
+	for _, raw := range []string{
+		"kubectl create role rbac.authorization.k8s.io/evil --verb=get --resource=pods -n {{namespace}}",
+		"kubectl create deployment rbac.authorization.k8s.io/evil --image=busybox:1.36 -n {{namespace}}",
+	} {
+		if _, err := validateCommandTable([]string{"command", raw}, namespace); err == nil {
+			t.Fatalf("command with embedded rbac.authorization.k8s.io/ name unexpectedly accepted: %q", raw)
+		}
+	}
+	env := channelEnv{Commands: []command{{
+		ExpandedText: "kubectl create role deployment-reader --verb=get --resource=pods -n " + namespace,
+		Argv:         []string{"create", "role", "deployment-reader", "--verb=get", "--resource=pods", "-n", namespace},
+	}}}
+	for _, line := range []string{
+		"rbac.authorization.k8s.io/deployment-reader",
+		"role.rbac.authorization.k8s.io/other created",
+		"role.rbac.authorization.k8s.io/deployment-reader created (extra)",
+	} {
+		guard := buildMediaGuard(expectedURL, env)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObserveVisibleLine(line)
+		if guard.Eligible() || guard.Reason() != "sensitive_content" {
+			t.Fatalf("line %q not rejected as sensitive: eligible=%v reason=%q", line, guard.Eligible(), guard.Reason())
+		}
+	}
+	guard := buildMediaGuard(expectedURL, env)
+	guard.ObserveNavigation(expectedURL, 200)
+	guard.ObserveVisibleLine("ck-train>")
+	guard.ObserveVisibleLine(roleLine)
+	if !guard.Eligible() {
+		t.Fatalf("exact trusted RBAC success line rejected: %s", guard.Reason())
+	}
+	if _, ok := guard.trustedLines[roleLine]; !ok {
+		t.Fatal("exact RBAC success line not registered as trusted")
+	}
+}
+
+func TestGUIMediaGuardRBACTrustDerivedByCommandFamily(t *testing.T) {
+	const (
+		expectedURL = "http://127.0.0.1:8080/challenges/rbac"
+		namespace   = "ck-train-e2e-rbac"
+		markerName  = "rbac.authorization.k8s.io/evil"
+	)
+	longName := strings.Repeat("a", 50) + "." + strings.Repeat("b", 40)
+
+	t.Run("embedded marker in create deployment stays ordinary", func(t *testing.T) {
+		line := "deployment.apps/" + markerName + " created"
+		env := channelEnv{Commands: []command{{
+			ExpandedText: "kubectl create deployment " + markerName + " --image=busybox:1.36 -n " + namespace,
+			Argv:         []string{"create", "deployment", markerName, "--image=busybox:1.36", "-n", namespace},
+		}}}
+		guard := buildMediaGuard(expectedURL, env)
+		if _, trusted := guard.trustedLines[line]; trusted {
+			t.Fatalf("deployment output line with embedded marker was trusted: %q", line)
+		}
+		if _, ok := guard.allowedLines[line]; !ok {
+			t.Fatalf("deployment output line missing from ordinary allowlist: %q", line)
+		}
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObserveVisibleLine(line)
+		if guard.Eligible() || guard.Reason() != "sensitive_content" {
+			t.Fatalf("ordinary deployment line bypassed sensitive check: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		argv []string
+		line string
+	}{
+		{
+			name: "embedded marker in create role name",
+			argv: []string{"create", "role", markerName, "--verb=get", "--resource=pods", "-n", namespace},
+			line: "role.rbac.authorization.k8s.io/" + markerName + " created",
+		},
+		{
+			name: "embedded marker in create rolebinding name",
+			argv: []string{"create", "rolebinding", markerName, "--role=deployment-reader", "--serviceaccount=" + namespace + ":ci-runner", "-n", namespace},
+			line: "rolebinding.rbac.authorization.k8s.io/" + markerName + " created",
+		},
+		{
+			name: "overlong create role name",
+			argv: []string{"create", "role", longName, "--verb=get", "--resource=pods", "-n", namespace},
+			line: "role.rbac.authorization.k8s.io/" + longName + " created",
+		},
+		{
+			name: "overlong create rolebinding name",
+			argv: []string{"create", "rolebinding", longName, "--role=deployment-reader", "--serviceaccount=" + namespace + ":ci-runner", "-n", namespace},
+			line: "rolebinding.rbac.authorization.k8s.io/" + longName + " created",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			guard := buildMediaGuard(expectedURL, channelEnv{Commands: []command{{Argv: tc.argv}}})
+			if _, trusted := guard.trustedLines[tc.line]; trusted {
+				t.Fatalf("unscreened RBAC output line was trusted: %q", tc.line)
+			}
+			if _, ok := guard.allowedLines[tc.line]; ok {
+				t.Fatalf("unscreened RBAC output line was allowed: %q", tc.line)
+			}
+			guard.ObserveNavigation(expectedURL, 200)
+			guard.ObserveVisibleLine("ck-train>")
+			guard.ObserveVisibleLine(tc.line)
+			if guard.Eligible() || guard.Reason() != "sensitive_content" {
+				t.Fatalf("unscreened RBAC line bypassed sensitive check: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+			}
+		})
+	}
+
+	t.Run("legitimate RBAC success lines stay trusted", func(t *testing.T) {
+		env := channelEnv{Commands: []command{
+			{
+				ExpandedText: "kubectl create role deployment-reader --verb=get,list,watch --resource=deployments.apps -n " + namespace,
+				Argv:         []string{"create", "role", "deployment-reader", "--verb=get,list,watch", "--resource=deployments.apps", "-n", namespace},
+			},
+			{
+				ExpandedText: "kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount=" + namespace + ":ci-runner -n " + namespace,
+				Argv:         []string{"create", "rolebinding", "deployment-reader-binding", "--role=deployment-reader", "--serviceaccount=" + namespace + ":ci-runner", "-n", namespace},
+			},
+		}}
+		guard := buildMediaGuard(expectedURL, env)
+		for _, line := range []string{
+			"role.rbac.authorization.k8s.io/deployment-reader created",
+			"rolebinding.rbac.authorization.k8s.io/deployment-reader-binding created",
+		} {
+			if _, ok := guard.trustedLines[line]; !ok {
+				t.Fatalf("legitimate RBAC success line not trusted: %q", line)
+			}
+		}
+	})
+}
+
+func TestGUIMediaGuardRBACDenialDetailWhitespaceAndNamespaces(t *testing.T) {
+	const (
+		expectedURL = "http://127.0.0.1:8080/challenges/rbac"
+		namespace   = "ck-train-e2e-rbac"
+	)
+	detail := func(subjectNamespace, resourceNamespace, target string) string {
+		return "ServiceAccount " + subjectNamespace + "/ci-runner darf get nicht auf " +
+			target + " in Namespace " + resourceNamespace
+	}
+	canGet := challenges.Check{
+		ID:       "can-get",
+		Type:     "rbac_can_i",
+		Message:  "Zugriff can-get pruefen.",
+		Verb:     "get",
+		Subject:  &challenges.SubjectRef{Kind: "ServiceAccount", Name: "ci-runner", Namespace: namespace},
+		Resource: challenges.ResourceRef{APIVersion: "apps/v1", Kind: "Deployment", Namespace: namespace},
+	}
+	env := channelEnv{ExpectedChecks: []challenges.Check{canGet}}
+
+	t.Run("surrounding whitespace admitted by line normalization", func(t *testing.T) {
+		guard := buildMediaGuard(expectedURL, env)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObserveVisibleLine("  " + detail(namespace, namespace, "deployments.apps") + "  ")
+		if !guard.Eligible() {
+			t.Fatalf("surrounding whitespace rejected: %s", guard.Reason())
+		}
+	})
+
+	rejectedCases := []struct {
+		name string
+		env  channelEnv
+		line string
+	}{
+		{
+			name: "internal extra whitespace",
+			env:  env,
+			line: "ServiceAccount " + namespace + "/ci-runner darf  get nicht auf deployments.apps in Namespace " + namespace,
+		},
+		{
+			name: "embedded newline",
+			env:  env,
+			line: "ServiceAccount " + namespace + "/ci-runner darf get nicht auf\n deployments.apps in Namespace " + namespace,
+		},
+		{
+			name: "subject and target namespaces both differ",
+			env:  env,
+			line: detail("other-subject", "other-resource", "deployments.apps"),
+		},
+	}
+	for _, tc := range rejectedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			guard := buildMediaGuard(expectedURL, tc.env)
+			guard.ObserveNavigation(expectedURL, 200)
+			guard.ObserveVisibleLine("ck-train>")
+			guard.ObserveVisibleLine(tc.line)
+			if guard.Eligible() || guard.Reason() != "unknown_visible_text" {
+				t.Fatalf("detail %q not rejected: eligible=%v reason=%q", tc.line, guard.Eligible(), guard.Reason())
+			}
+		})
+	}
+
+	t.Run("check with differing namespaces requires exact pair", func(t *testing.T) {
+		different := canGet
+		different.Resource.Namespace = "other-resource"
+		differentEnv := channelEnv{ExpectedChecks: []challenges.Check{different}}
+		for _, line := range []string{
+			detail(namespace, namespace, "deployments.apps"),
+			detail("other-subject", "other-resource", "deployments.apps"),
+		} {
+			guard := buildMediaGuard(expectedURL, differentEnv)
+			guard.ObserveNavigation(expectedURL, 200)
+			guard.ObserveVisibleLine("ck-train>")
+			guard.ObserveVisibleLine(line)
+			if guard.Eligible() || guard.Reason() != "unknown_visible_text" {
+				t.Fatalf("mismatched detail %q admitted: eligible=%v reason=%q", line, guard.Eligible(), guard.Reason())
+			}
+		}
+		guard := buildMediaGuard(expectedURL, differentEnv)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObserveVisibleLine(detail(namespace, "other-resource", "deployments.apps"))
+		if !guard.Eligible() {
+			t.Fatalf("exact differing-namespace detail rejected: %s", guard.Reason())
+		}
+	})
+
+	t.Run("resource name is escaped in the pattern", func(t *testing.T) {
+		named := canGet
+		named.Resource.Name = "demo.v1"
+		namedEnv := channelEnv{ExpectedChecks: []challenges.Check{named}}
+		guard := buildMediaGuard(expectedURL, namedEnv)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObserveVisibleLine(detail(namespace, namespace, "deployments.apps/demo.v1"))
+		if !guard.Eligible() {
+			t.Fatalf("escaped resource name detail rejected: %s", guard.Reason())
+		}
+		guard = buildMediaGuard(expectedURL, namedEnv)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObserveVisibleLine(detail(namespace, namespace, "deployments.apps/demoXv1"))
+		if guard.Eligible() || guard.Reason() != "unknown_visible_text" {
+			t.Fatalf("unescaped dot matched: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+	})
+}
+
+func TestGUIMediaGuardMixedBasicWorkloadAndRBACOutputLines(t *testing.T) {
+	const (
+		expectedURL = "http://127.0.0.1:8080/challenges/mixed"
+		namespace   = "ck-train-e2e-mixed"
+	)
+	rows := append(syntheticCommandRows(),
+		"kubectl create role deployment-reader --verb=get,list,watch --resource=deployments.apps -n {{namespace}}",
+		"kubectl create rolebinding deployment-reader-binding --role=deployment-reader --serviceaccount={{namespace}}:ci-runner -n {{namespace}}",
+	)
+	commands, err := validateCommandTable(rows, namespace)
+	if err != nil {
+		t.Fatalf("validateCommandTable: %v", err)
+	}
+	guard := buildMediaGuard(expectedURL, channelEnv{Commands: commands})
+	guard.ObserveNavigation(expectedURL, 200)
+	guard.ObserveVisibleLine("ck-train>")
+	lines := []string{
+		"deployment.apps/demo created",
+		"deployment.apps/demo patched",
+		"service/demo exposed",
+		"role.rbac.authorization.k8s.io/deployment-reader created",
+		"rolebinding.rbac.authorization.k8s.io/deployment-reader-binding created",
+	}
+	for _, line := range lines {
+		guard.ObserveVisibleLine(line)
+	}
+	if !guard.Eligible() {
+		t.Fatalf("expected mixed basic-workload and RBAC output eligible: %s", guard.Reason())
+	}
+	for _, line := range lines[3:] {
+		if _, ok := guard.trustedLines[line]; !ok {
+			t.Fatalf("RBAC success line not trusted: %q", line)
+		}
+	}
+	for _, line := range lines[:3] {
+		if _, trusted := guard.trustedLines[line]; trusted {
+			t.Fatalf("basic-workload line unexpectedly trusted: %q", line)
+		}
+		if _, ok := guard.allowedLines[line]; !ok {
+			t.Fatalf("ordinary allowlist line missing: %q", line)
+		}
+	}
+}
+
 func materializedGUITestChallenge(t *testing.T, id, newNamespace string, files func(namespace string) map[string]string) *preparedFixture {
 	t.Helper()
 	root := t.TempDir()
