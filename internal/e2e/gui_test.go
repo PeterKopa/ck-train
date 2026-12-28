@@ -16,6 +16,8 @@ import (
 	"github.com/PeterKopa/ck-train/internal/challenges"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 func observerTestEvents(observer *guiObserver, requestID network.RequestID) {
@@ -2122,4 +2124,1211 @@ func TestGUIChannelCapturePublishErrorsSafe(t *testing.T) {
 	if err := channel.Close(t.Context()); err != nil {
 		t.Fatalf("close: %v", err)
 	}
+}
+
+func TestGUIObserverGETCorrelationForHint(t *testing.T) {
+	const (
+		expectedURL = "http://127.0.0.1:8080/challenges/broken-image"
+		expectedWS  = "ws://127.0.0.1:8080/api/challenges/broken-image/terminal"
+		endpoint    = "http://127.0.0.1:8080/api/challenges/broken-image/hints/1"
+	)
+	emitRequest := func(observer *guiObserver, id network.RequestID, method, requestURL string) {
+		observer.HandleEvent(&network.EventRequestWillBeSent{
+			RequestID: id,
+			Request:   &network.Request{Method: method, URL: requestURL},
+		})
+	}
+	emitResponse := func(observer *guiObserver, id network.RequestID, responseURL string, status int64) {
+		observer.HandleEvent(&network.EventResponseReceived{
+			RequestID: id,
+			Type:      network.ResourceTypeXHR,
+			Response:  &network.Response{URL: responseURL, Status: status},
+		})
+	}
+	emitFinished := func(observer *guiObserver, id network.RequestID) {
+		observer.HandleEvent(&network.EventLoadingFinished{RequestID: id})
+	}
+
+	t.Run("successful GET at or after boundary", func(t *testing.T) {
+		observer := newGUIObserver(expectedURL, expectedWS, nil)
+		boundary := observer.NextRequestOrder()
+		emitRequest(observer, "hint", "GET", endpoint)
+		emitResponse(observer, "hint", endpoint, 200)
+		emitFinished(observer, "hint")
+		id, status, ok := observer.FindFinishedGETExact(endpoint, boundary)
+		if !ok || id != "hint" || status != 200 {
+			t.Fatalf("GET correlation = id=%q status=%d ok=%v", id, status, ok)
+		}
+	})
+
+	t.Run("pre-boundary request is rejected", func(t *testing.T) {
+		observer := newGUIObserver(expectedURL, expectedWS, nil)
+		emitRequest(observer, "before", "GET", endpoint)
+		emitResponse(observer, "before", endpoint, 200)
+		emitFinished(observer, "before")
+		boundary := observer.NextRequestOrder()
+		if _, _, ok := observer.FindFinishedGETExact(endpoint, boundary); ok {
+			t.Fatal("pre-boundary GET accepted")
+		}
+	})
+
+	t.Run("incomplete request is rejected", func(t *testing.T) {
+		observer := newGUIObserver(expectedURL, expectedWS, nil)
+		boundary := observer.NextRequestOrder()
+		emitRequest(observer, "incomplete", "GET", endpoint)
+		emitResponse(observer, "incomplete", endpoint, 200)
+		if _, _, ok := observer.FindFinishedGETExact(endpoint, boundary); ok {
+			t.Fatal("unfinished GET accepted")
+		}
+	})
+
+	t.Run("failed request is rejected", func(t *testing.T) {
+		observer := newGUIObserver(expectedURL, expectedWS, nil)
+		boundary := observer.NextRequestOrder()
+		emitRequest(observer, "failed", "GET", endpoint)
+		emitResponse(observer, "failed", endpoint, 200)
+		emitFinished(observer, "failed")
+		observer.HandleEvent(&network.EventLoadingFailed{RequestID: "failed"})
+		if _, _, ok := observer.FindFinishedGETExact(endpoint, boundary); ok {
+			t.Fatal("failed GET accepted")
+		}
+	})
+
+	t.Run("wrong method origin path level and query are rejected", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			method string
+			url    string
+		}{
+			{name: "POST method", method: "POST", url: endpoint},
+			{name: "wrong origin", method: "GET", url: "http://127.0.0.1:9090/api/challenges/broken-image/hints/1"},
+			{name: "wrong challenge", method: "GET", url: "http://127.0.0.1:8080/api/challenges/other/hints/1"},
+			{name: "wrong level", method: "GET", url: "http://127.0.0.1:8080/api/challenges/broken-image/hints/2"},
+			{name: "query string", method: "GET", url: endpoint + "?debug=1"},
+			{name: "bare query marker", method: "GET", url: endpoint + "?"},
+			{name: "trailing slash", method: "GET", url: endpoint + "/"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				observer := newGUIObserver(expectedURL, expectedWS, nil)
+				boundary := observer.NextRequestOrder()
+				emitRequest(observer, "request", tc.method, tc.url)
+				emitResponse(observer, "request", tc.url, 200)
+				emitFinished(observer, "request")
+				if _, _, ok := observer.FindFinishedGETExact(endpoint, boundary); ok {
+					t.Fatalf("request %s %q accepted", tc.method, tc.url)
+				}
+			})
+		}
+	})
+
+	t.Run("redirect into endpoint is rejected", func(t *testing.T) {
+		observer := newGUIObserver(expectedURL, expectedWS, nil)
+		boundary := observer.NextRequestOrder()
+		redirectSource := "http://127.0.0.1:8080/redirect-to-hint"
+		emitRequest(observer, "redirect-in", "GET", redirectSource)
+		emitResponse(observer, "redirect-in", redirectSource, 302)
+		observer.HandleEvent(&network.EventRequestWillBeSent{
+			RequestID:        "redirect-in",
+			Request:          &network.Request{Method: "GET", URL: endpoint},
+			RedirectResponse: &network.Response{URL: redirectSource, Status: 302},
+		})
+		emitResponse(observer, "redirect-in", endpoint, 200)
+		emitFinished(observer, "redirect-in")
+		if _, _, ok := observer.FindFinishedGETExact(endpoint, boundary); ok {
+			t.Fatal("redirect into endpoint accepted")
+		}
+	})
+
+	t.Run("redirect away from endpoint is rejected", func(t *testing.T) {
+		observer := newGUIObserver(expectedURL, expectedWS, nil)
+		boundary := observer.NextRequestOrder()
+		target := "http://127.0.0.1:8080/challenges/broken-image/solution"
+		emitRequest(observer, "redirect-out", "GET", endpoint)
+		emitResponse(observer, "redirect-out", endpoint, 302)
+		observer.HandleEvent(&network.EventRequestWillBeSent{
+			RequestID:        "redirect-out",
+			Request:          &network.Request{Method: "GET", URL: target},
+			RedirectResponse: &network.Response{URL: endpoint, Status: 302},
+		})
+		emitResponse(observer, "redirect-out", target, 200)
+		emitFinished(observer, "redirect-out")
+		if _, _, ok := observer.FindFinishedGETExact(endpoint, boundary); ok {
+			t.Fatal("redirect away from endpoint accepted")
+		}
+	})
+
+	t.Run("response URL mismatch is rejected", func(t *testing.T) {
+		observer := newGUIObserver(expectedURL, expectedWS, nil)
+		boundary := observer.NextRequestOrder()
+		emitRequest(observer, "mismatch", "GET", endpoint)
+		emitResponse(observer, "mismatch", "http://127.0.0.1:8080/api/challenges/broken-image/hints/2", 200)
+		emitFinished(observer, "mismatch")
+		if _, _, ok := observer.FindFinishedGETExact(endpoint, boundary); ok {
+			t.Fatal("response URL mismatch accepted")
+		}
+	})
+
+	t.Run("asset and document GETs are rejected", func(t *testing.T) {
+		for _, url := range []string{
+			expectedURL,
+			"http://127.0.0.1:8080/static/style.css",
+			"http://127.0.0.1:8080/static/vendor/xterm/xterm.js",
+		} {
+			observer := newGUIObserver(expectedURL, expectedWS, nil)
+			boundary := observer.NextRequestOrder()
+			emitRequest(observer, "asset", "GET", url)
+			emitResponse(observer, "asset", url, 200)
+			emitFinished(observer, "asset")
+			if _, _, ok := observer.FindFinishedGETExact(endpoint, boundary); ok {
+				t.Fatalf("asset GET %q accepted", url)
+			}
+		}
+	})
+
+	t.Run("POST matcher also rejects bare query marker", func(t *testing.T) {
+		postEndpoint := "http://127.0.0.1:8080/api/challenges/broken-image/verify"
+		observer := newGUIObserver(expectedURL, expectedWS, nil)
+		boundary := observer.NextRequestOrder()
+		emitRequest(observer, "post-query", "POST", postEndpoint+"?")
+		emitResponse(observer, "post-query", postEndpoint+"?", 200)
+		emitFinished(observer, "post-query")
+		if _, _, ok := observer.FindFinishedPOSTExact(postEndpoint, boundary); ok {
+			t.Fatal("POST with bare query marker accepted")
+		}
+	})
+}
+
+func TestGUIHintResponseValidation(t *testing.T) {
+	expected := firstHintExpectation{
+		Title: "Pod-Status prüfen",
+		Body:  "Sieh dir die Pods an.\n",
+	}
+	valid := []byte(`{"ok":true,"level":1,"title":"Pod-Status prüfen","content":"Sieh dir die Pods an.\n"}`)
+	if err := validateHintAPIResponse(200, valid, expected); err != nil {
+		t.Fatalf("valid hint response rejected: %v", err)
+	}
+
+	rejected := []struct {
+		name   string
+		status int64
+		body   string
+	}{
+		{name: "non-200 status", status: 500, body: string(valid)},
+		{name: "204 status", status: 204, body: string(valid)},
+		{name: "malformed JSON", status: 200, body: `{"ok":true`},
+		{name: "empty body", status: 200, body: ``},
+		{name: "ok false", status: 200, body: `{"ok":false,"level":1,"title":"Pod-Status prüfen","content":"Sieh dir die Pods an.\n"}`},
+		{name: "missing ok", status: 200, body: `{"level":1,"title":"Pod-Status prüfen","content":"Sieh dir die Pods an.\n"}`},
+		{name: "wrong ok type", status: 200, body: `{"ok":"true","level":1,"title":"Pod-Status prüfen","content":"Sieh dir die Pods an.\n"}`},
+		{name: "wrong level zero", status: 200, body: `{"ok":true,"level":0,"title":"Pod-Status prüfen","content":"Sieh dir die Pods an.\n"}`},
+		{name: "wrong level two", status: 200, body: `{"ok":true,"level":2,"title":"Pod-Status prüfen","content":"Sieh dir die Pods an.\n"}`},
+		{name: "wrong level type", status: 200, body: `{"ok":true,"level":"1","title":"Pod-Status prüfen","content":"Sieh dir die Pods an.\n"}`},
+		{name: "missing level", status: 200, body: `{"ok":true,"title":"Pod-Status prüfen","content":"Sieh dir die Pods an.\n"}`},
+		{name: "wrong title", status: 200, body: `{"ok":true,"level":1,"title":"Anderer Hinweis","content":"Sieh dir die Pods an.\n"}`},
+		{name: "missing title", status: 200, body: `{"ok":true,"level":1,"content":"Sieh dir die Pods an.\n"}`},
+		{name: "wrong body", status: 200, body: `{"ok":true,"level":1,"title":"Pod-Status prüfen","content":"Sieh dir die Pods an."}`},
+		{name: "missing body", status: 200, body: `{"ok":true,"level":1,"title":"Pod-Status prüfen"}`},
+		{name: "extra field", status: 200, body: `{"ok":true,"level":1,"title":"Pod-Status prüfen","content":"Sieh dir die Pods an.\n","extra":true}`},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validateHintAPIResponse(tc.status, []byte(tc.body), expected); err == nil {
+				t.Fatalf("invalid hint response accepted: status=%d body=%s", tc.status, tc.body)
+			}
+		})
+	}
+}
+
+func hintTestPlaceholderContent() renderedContentState {
+	return renderedContentState{
+		Present:              true,
+		Visible:              true,
+		PlaceholderPresent:   true,
+		PlaceholderVisible:   true,
+		PlaceholderPlainText: true,
+		PlaceholderText:      guiContentPlaceholder,
+	}
+}
+
+func hintTestRenderedContent(expected firstHintExpectation) renderedContentState {
+	return renderedContentState{
+		Present:          true,
+		Visible:          true,
+		HeadingPresent:   true,
+		HeadingVisible:   true,
+		HeadingPlainText: true,
+		HeadingText:      expectedHintHeading(expected),
+		BodyPresent:      true,
+		BodyVisible:      true,
+		BodyPlainText:    true,
+		BodyText:         expected.Body,
+	}
+}
+
+func TestGUIHintPlaceholderAndRenderedValidation(t *testing.T) {
+	expected := firstHintExpectation{
+		Title: "Pod-Status prüfen",
+		Body:  "Sieh dir die Pods an.\n\n```sh\nkubectl get pods -n exam-image\n```\n",
+	}
+
+	t.Run("placeholder state accepted before click", func(t *testing.T) {
+		state := renderedDOMState{Content: hintTestPlaceholderContent()}
+		if err := validateHintPlaceholderState(state); err != nil {
+			t.Fatalf("placeholder state rejected: %v", err)
+		}
+	})
+
+	t.Run("stale or pre-rendered hint rejected before click", func(t *testing.T) {
+		rendered := hintTestRenderedContent(expected)
+		if err := validateHintPlaceholderState(renderedDOMState{Content: rendered}); err == nil || !strings.Contains(err.Error(), "stale") {
+			t.Fatalf("pre-rendered hint accepted before click: %v", err)
+		}
+		mixed := hintTestPlaceholderContent()
+		mixed.HeadingPresent = true
+		mixed.HeadingVisible = true
+		mixed.HeadingText = expectedHintHeading(expected)
+		if err := validateHintPlaceholderState(renderedDOMState{Content: mixed}); err == nil || !strings.Contains(err.Error(), "stale") {
+			t.Fatalf("mixed stale content accepted before click: %v", err)
+		}
+	})
+
+	t.Run("missing hidden or wrong placeholder rejected", func(t *testing.T) {
+		missing := hintTestPlaceholderContent()
+		missing.Present = false
+		if err := validateHintPlaceholderState(renderedDOMState{Content: missing}); err == nil {
+			t.Fatal("missing content box accepted")
+		}
+		hidden := hintTestPlaceholderContent()
+		hidden.Visible = false
+		if err := validateHintPlaceholderState(renderedDOMState{Content: hidden}); err == nil {
+			t.Fatal("hidden content box accepted")
+		}
+		hiddenPlaceholder := hintTestPlaceholderContent()
+		hiddenPlaceholder.PlaceholderVisible = false
+		if err := validateHintPlaceholderState(renderedDOMState{Content: hiddenPlaceholder}); err == nil {
+			t.Fatal("hidden placeholder accepted")
+		}
+		opacityHidden := hintTestPlaceholderContent()
+		opacityHidden.Visible = false
+		if err := validateHintPlaceholderState(renderedDOMState{Content: opacityHidden}); err == nil {
+			t.Fatal("opacity-hidden content box accepted")
+		}
+		transparentPlaceholder := hintTestPlaceholderContent()
+		transparentPlaceholder.PlaceholderVisible = false
+		if err := validateHintPlaceholderState(renderedDOMState{Content: transparentPlaceholder}); err == nil {
+			t.Fatal("transparent-ancestor placeholder accepted")
+		}
+		wrongText := hintTestPlaceholderContent()
+		wrongText.PlaceholderText = "Anderer Platzhalter"
+		if err := validateHintPlaceholderState(renderedDOMState{Content: wrongText}); err == nil {
+			t.Fatal("wrong placeholder text accepted")
+		}
+		wrongStructure := hintTestPlaceholderContent()
+		wrongStructure.PlaceholderPlainText = false
+		if err := validateHintPlaceholderState(renderedDOMState{Content: wrongStructure}); err == nil {
+			t.Fatal("placeholder with descendant markup accepted")
+		}
+		withExtra := hintTestPlaceholderContent()
+		withExtra.ExtraVisible = true
+		withExtra.ExtraText = "extra"
+		if err := validateHintPlaceholderState(renderedDOMState{Content: withExtra}); err == nil {
+			t.Fatal("placeholder with extra visible content accepted")
+		}
+	})
+
+	t.Run("rendered hint success and trailing whitespace normalization", func(t *testing.T) {
+		content := hintTestRenderedContent(expected)
+		if err := validateRenderedHint(content, expected); err != nil {
+			t.Fatalf("valid rendered hint rejected: %v", err)
+		}
+		content.BodyText = expected.Body + " \n"
+		if err := validateRenderedHint(content, expected); err != nil {
+			t.Fatalf("trailing whitespace rendered hint rejected: %v", err)
+		}
+	})
+
+	t.Run("rendered hint failures", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			mutate func(*renderedContentState)
+		}{
+			{name: "missing content box", mutate: func(c *renderedContentState) { c.Present = false }},
+			{name: "hidden content box", mutate: func(c *renderedContentState) { c.Visible = false }},
+			{name: "hidden by opacity", mutate: func(c *renderedContentState) { c.Visible = false }},
+			{name: "transparent ancestor", mutate: func(c *renderedContentState) { c.HeadingVisible = false }},
+			{name: "stale placeholder present", mutate: func(c *renderedContentState) { c.PlaceholderPresent = true }},
+			{name: "missing heading", mutate: func(c *renderedContentState) { c.HeadingPresent = false }},
+			{name: "hidden heading", mutate: func(c *renderedContentState) { c.HeadingVisible = false }},
+			{name: "wrong heading", mutate: func(c *renderedContentState) { c.HeadingText = "Hinweis 2: Falsch" }},
+			{name: "heading descendant markup", mutate: func(c *renderedContentState) { c.HeadingPlainText = false }},
+			{name: "missing body", mutate: func(c *renderedContentState) { c.BodyPresent = false }},
+			{name: "hidden body", mutate: func(c *renderedContentState) { c.BodyVisible = false }},
+			{name: "wrong body", mutate: func(c *renderedContentState) { c.BodyText = "Anderer Inhalt" }},
+			{name: "body descendant markup", mutate: func(c *renderedContentState) { c.BodyPlainText = false }},
+			{name: "display contents extra text", mutate: func(c *renderedContentState) {
+				c.ExtraVisible = true
+				c.ExtraText = "Zusatztext"
+			}},
+			{name: "zero-height overflow wrapper extra text", mutate: func(c *renderedContentState) {
+				c.ExtraVisible = true
+				c.ExtraText = "Sichtbarer Zusatz"
+			}},
+			{name: "extra visible content", mutate: func(c *renderedContentState) {
+				c.ExtraVisible = true
+				c.ExtraText = "extra"
+			}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				content := hintTestRenderedContent(expected)
+				tc.mutate(&content)
+				if err := validateRenderedHint(content, expected); err == nil {
+					t.Fatalf("invalid rendered hint accepted: %+v", content)
+				}
+			})
+		}
+	})
+}
+
+func brokenImageHintsAbsentFiles(id string) func(namespace string) map[string]string {
+	return func(namespace string) map[string]string {
+		challengeYAML := `apiVersion: cktrain.dev/v1alpha1
+kind: Challenge
+metadata:
+  id: ` + id + `
+  titleI18n:
+    de: Titel ` + namespace + `
+    en: Title ` + namespace + `
+  difficulty: beginner
+  tags:
+    - synthetic
+spec:
+  cluster: kind
+  summaryI18n:
+    de: Zusammenfassung ` + namespace + `.
+    en: Summary ` + namespace + `.
+  instructionsI18n:
+    de:
+      - Anweisung ` + namespace + `.
+    en:
+      - Instruction ` + namespace + `.
+  setup:
+    apply:
+      - setup/namespace.yaml
+  reset:
+    delete:
+      - solution/solution.yaml
+      - setup/namespace.yaml
+  hints: []
+  solution:
+    file: solution/solution.yaml
+  checks:
+    - id: namespace-exists
+      type: resource_exists
+      messageI18n:
+        de: Namespace ` + namespace + ` existiert.
+        en: The ` + namespace + ` namespace exists.
+      resource:
+        apiVersion: v1
+        kind: Namespace
+        name: ` + namespace + `
+`
+		return map[string]string{
+			"challenge.yaml":         challengeYAML,
+			"setup/namespace.yaml":   "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: " + namespace + "\n",
+			"solution/solution.yaml": syntheticSolution,
+		}
+	}
+}
+
+func TestGUIFirstHintExpectationSelection(t *testing.T) {
+	const newNamespace = "ck-train-e2e-hint-selection"
+	prepared := materializedGUITestChallenge(t, "broken-image", newNamespace, multilingualGUITestFiles("broken-image"))
+	expectation, required, err := firstHintExpectationForCase("broken-image", "GUI", prepared.Challenge)
+	if err != nil || !required {
+		t.Fatalf("broken-image GUI expectation required=%v err=%v", required, err)
+	}
+	wantTitle := "Tipp eins " + newNamespace
+	wantBody := "Hinweis eins im Namespace " + newNamespace + "."
+	if expectation.Title != wantTitle || expectation.Body != wantBody {
+		t.Fatalf("expectation = %+v, want title=%q body=%q", expectation, wantTitle, wantBody)
+	}
+
+	for _, tc := range []struct {
+		name      string
+		challenge string
+		channel   string
+	}{
+		{name: "broken-image CLI", challenge: "broken-image", channel: "CLI"},
+		{name: "other challenge GUI", challenge: "inline-hints", channel: "GUI"},
+		{name: "other challenge CLI", challenge: "inline-hints", channel: "CLI"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			other, otherRequired, otherErr := firstHintExpectationForCase(tc.challenge, tc.channel, prepared.Challenge)
+			if otherErr != nil || otherRequired || other.Present() {
+				t.Fatalf("unexpected expectation required=%v value=%+v err=%v", otherRequired, other, otherErr)
+			}
+		})
+	}
+
+	t.Run("materialized fixture without hints fails for broken-image GUI", func(t *testing.T) {
+		absent := materializedGUITestChallenge(t, "broken-image", newNamespace, brokenImageHintsAbsentFiles("broken-image"))
+		if len(absent.Challenge.Spec.Hints) != 0 {
+			t.Fatalf("fixture unexpectedly has hints: %+v", absent.Challenge.Spec.Hints)
+		}
+		if _, required, err := firstHintExpectationForCase("broken-image", "GUI", absent.Challenge); !required || err == nil {
+			t.Fatalf("missing first hint accepted: required=%v err=%v", required, err)
+		}
+	})
+
+	t.Run("blank selected hint fails", func(t *testing.T) {
+		cases := []struct {
+			name  string
+			hints []challenges.Hint
+		}{
+			{name: "no hints"},
+			{name: "blank title", hints: []challenges.Hint{{
+				TitleI18n: challenges.LocalizedText{"de": "  ", "en": ""},
+				TextI18n:  challenges.LocalizedText{"de": "Body", "en": "Body"},
+			}}},
+			{name: "blank body", hints: []challenges.Hint{{
+				TitleI18n: challenges.LocalizedText{"de": "Titel", "en": "Title"},
+				TextI18n:  challenges.LocalizedText{"de": "", "en": ""},
+			}}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				challenge := challenges.Challenge{Spec: challenges.Spec{Hints: tc.hints}}
+				if _, required, err := firstHintExpectationForCase("broken-image", "GUI", challenge); !required || err == nil {
+					t.Fatalf("invalid selected hint accepted: required=%v err=%v", required, err)
+				}
+			})
+		}
+	})
+}
+
+type guiHintTestChannel struct{}
+
+func (guiHintTestChannel) Start(context.Context, channelEnv) error { return nil }
+func (guiHintTestChannel) Execute(context.Context, channelEnv, command) error {
+	return nil
+}
+func (guiHintTestChannel) Verify(context.Context, channelEnv) (channelVerifyResponse, error) {
+	return channelVerifyResponse{}, nil
+}
+func (guiHintTestChannel) Close(context.Context) error { return nil }
+
+type guiHintFailingStartChannel struct{ err error }
+
+func (c guiHintFailingStartChannel) Start(context.Context, channelEnv) error { return c.err }
+func (guiHintFailingStartChannel) Execute(context.Context, channelEnv, command) error {
+	return nil
+}
+func (guiHintFailingStartChannel) Verify(context.Context, channelEnv) (channelVerifyResponse, error) {
+	return channelVerifyResponse{}, nil
+}
+func (guiHintFailingStartChannel) Close(context.Context) error { return nil }
+
+func TestGUIFirstHintSuiteWiring(t *testing.T) {
+	const newNamespace = "ck-train-e2e-hint-wiring"
+	wantTitle := "Tipp eins " + newNamespace
+	wantBody := "Hinweis eins im Namespace " + newNamespace + "."
+
+	root := t.TempDir()
+	writeFixtureChallenge(t, root, "broken-image", multilingualGUITestFiles("broken-image")("exam-basic"))
+	plan, err := planFixture(fixtureOptions{ChallengesDir: root, ChallengeID: "broken-image", Namespace: newNamespace})
+	if err != nil {
+		t.Fatalf("planFixture: %v", err)
+	}
+	opts := Options{Screenshots: captureOff, Video: captureOff}
+
+	for _, tc := range []struct {
+		channel   string
+		wantsHint bool
+	}{
+		{channel: "CLI", wantsHint: false},
+		{channel: "GUI", wantsHint: true},
+	} {
+		t.Run(tc.channel, func(t *testing.T) {
+			var captured channelEnv
+			deps := suiteDeps{
+				channels: map[string]channelFactory{
+					tc.channel: func(env channelEnv) (channel, error) {
+						captured = env
+						return guiHintTestChannel{}, nil
+					},
+				},
+			}
+			report := executeExample(context.Background(), opts, deps, nil, &fakeNamespaceClient{}, nil, &caseSpec{
+				Channel:     tc.channel,
+				ChallengeID: "broken-image",
+				Namespace:   newNamespace,
+				Plan:        plan,
+			})
+			if report.Passed {
+				t.Fatalf("expected stopped example report: %+v", report)
+			}
+			if tc.wantsHint {
+				if captured.FirstHint.Title != wantTitle || captured.FirstHint.Body != wantBody {
+					t.Fatalf("GUI FirstHint = %+v, want title=%q body=%q", captured.FirstHint, wantTitle, wantBody)
+				}
+			} else if captured.FirstHint.Present() {
+				t.Fatalf("CLI FirstHint unexpectedly populated: %+v", captured.FirstHint)
+			}
+		})
+	}
+
+	noHintRoot := t.TempDir()
+	writeFixtureChallenge(t, noHintRoot, "broken-image", brokenImageHintsAbsentFiles("broken-image")("exam-basic"))
+	noHintPlan, err := planFixture(fixtureOptions{ChallengesDir: noHintRoot, ChallengeID: "broken-image", Namespace: newNamespace})
+	if err != nil {
+		t.Fatalf("planFixture without hints: %v", err)
+	}
+
+	t.Run("missing first hint fails broken-image GUI example", func(t *testing.T) {
+		factoryCalled := false
+		deps := suiteDeps{
+			channels: map[string]channelFactory{
+				"GUI": func(env channelEnv) (channel, error) {
+					factoryCalled = true
+					return guiHintTestChannel{}, nil
+				},
+			},
+		}
+		report := executeExample(context.Background(), opts, deps, nil, &fakeNamespaceClient{}, nil, &caseSpec{
+			Channel:     "GUI",
+			ChallengeID: "broken-image",
+			Namespace:   newNamespace,
+			Plan:        noHintPlan,
+		})
+		if report.Passed || !containsString(report.Errors, "gui_hint_expectation_missing") {
+			t.Fatalf("missing hint example report=%+v", report)
+		}
+		if factoryCalled {
+			t.Fatal("GUI channel was created without first hint expectation")
+		}
+	})
+
+	t.Run("missing first hint does not affect broken-image CLI example", func(t *testing.T) {
+		factoryCalled := false
+		deps := suiteDeps{
+			channels: map[string]channelFactory{
+				"CLI": func(env channelEnv) (channel, error) {
+					factoryCalled = true
+					return guiHintTestChannel{}, nil
+				},
+			},
+		}
+		report := executeExample(context.Background(), opts, deps, nil, &fakeNamespaceClient{}, nil, &caseSpec{
+			Channel:     "CLI",
+			ChallengeID: "broken-image",
+			Namespace:   newNamespace,
+			Plan:        noHintPlan,
+		})
+		if !factoryCalled {
+			t.Fatalf("CLI channel was not created: report=%+v", report)
+		}
+		if containsString(report.Errors, "gui_hint_expectation_missing") {
+			t.Fatalf("CLI example rejected for missing hint: %+v", report.Errors)
+		}
+	})
+
+	t.Run("approved hint start errors stay diagnosable", func(t *testing.T) {
+		for _, issue := range []string{
+			"gui_hint_state_unavailable",
+			"gui_hint_click_failed",
+			"gui_hint_response_invalid",
+			"gui_hint_request_timeout",
+			"gui_hint_render_incomplete",
+			"gui_hint_render_mismatch",
+			"gui_hint_render_timeout",
+			"gui_hint_content_missing",
+			"gui_hint_content_stale",
+			"gui_hint_content_unexpected",
+			"gui_hint_placeholder_missing",
+			"gui_hint_content_extra",
+			"gui_hint_heading_missing",
+			"gui_hint_heading_mismatch",
+			"gui_hint_body_missing",
+			"gui_hint_body_mismatch",
+		} {
+			if got := channelStartFailureIssue(errors.New(issue)); got != issue {
+				t.Fatalf("approved issue %q collapsed to %q", issue, got)
+			}
+		}
+		for _, raw := range []string{"", "gui_hint_unknown_issue", "raw error with secret"} {
+			if got := channelStartFailureIssue(errors.New(raw)); got != "channel_start_failed" {
+				t.Fatalf("unapproved issue %q preserved as %q", raw, got)
+			}
+		}
+		if got := channelStartFailureIssue(nil); got != "channel_start_failed" {
+			t.Fatalf("nil error issue = %q", got)
+		}
+	})
+
+	t.Run("start step reports approved hint issues and collapses raw errors", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			startErr error
+			want     string
+		}{
+			{name: "approved hint issue", startErr: errors.New("gui_hint_render_incomplete"), want: "gui_hint_render_incomplete"},
+			{name: "raw error", startErr: errors.New("raw error with secret"), want: "channel_start_failed"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				deps := suiteDeps{
+					channels: map[string]channelFactory{
+						"GUI": func(env channelEnv) (channel, error) {
+							return guiHintFailingStartChannel{err: tc.startErr}, nil
+						},
+					},
+				}
+				nsClient := &fakeNamespaceClient{
+					create: func(_ context.Context, object *unstructured.Unstructured, _ metav1.CreateOptions) (*unstructured.Unstructured, error) {
+						created := object.DeepCopy()
+						created.SetUID("uid-hint-start")
+						return created, nil
+					},
+					get: func(_ context.Context, name string, _ metav1.GetOptions) (*unstructured.Unstructured, error) {
+						current := namespaceObjectForTest(name)
+						current.SetUID("uid-hint-start")
+						return current, nil
+					},
+					delete: func(context.Context, string, metav1.DeleteOptions) error { return nil },
+				}
+				startStep := `I started challenge "broken-image" through "GUI"`
+				report := executeExample(context.Background(), opts, deps, nil, nsClient, nil, &caseSpec{
+					FeatureURI:  "playability/broken-image.feature",
+					Content:     []byte("Feature: Hint start failure\n\n  Scenario: Start fails\n    Given " + startStep + "\n"),
+					StepTexts:   []string{startStep},
+					Channel:     "GUI",
+					ChallengeID: "broken-image",
+					Namespace:   newNamespace,
+					Plan:        plan,
+				})
+				if report.Passed || !containsString(report.Errors, tc.want) {
+					t.Fatalf("start failure report = %+v, want %q", report.Errors, tc.want)
+				}
+				if tc.want == "channel_start_failed" && containsString(report.Errors, tc.startErr.Error()) {
+					t.Fatalf("raw start error leaked into report: %+v", report.Errors)
+				}
+			})
+		}
+	})
+}
+
+func TestGUIHintMediaGuardAccounting(t *testing.T) {
+	const expectedURL = "http://127.0.0.1:8080/challenges/broken-image"
+	expected := firstHintExpectation{
+		Title: "Pod-Status prüfen",
+		Body:  "Sieh dir die Pods an.\n\n```sh\nkubectl get pods -n demo\nkubectl describe pod -l app=web -n demo\n```\n\nAchte auf Status.",
+	}
+	newGuard := func() *mediaGuard {
+		guard := buildMediaGuard(expectedURL, channelEnv{FirstHint: expected})
+		guard.ObserveNavigation(expectedURL, 200)
+		return guard
+	}
+
+	t.Run("placeholder is trusted only for hint flow", func(t *testing.T) {
+		guard := newGuard()
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObserveVisibleLine(guiContentPlaceholder)
+		if !guard.Eligible() {
+			t.Fatalf("placeholder not eligible: %s", guard.Reason())
+		}
+		if _, trusted := guard.trustedLines[guiContentPlaceholder]; !trusted {
+			t.Fatal("placeholder not registered as trusted for hint flow")
+		}
+		plain := buildMediaGuard(expectedURL, channelEnv{})
+		plain.ObserveNavigation(expectedURL, 200)
+		plain.ObserveVisibleLine("ck-train>")
+		plain.ObserveVisibleLine(guiContentPlaceholder)
+		if plain.Eligible() || plain.Reason() != "unknown_visible_text" {
+			t.Fatalf("placeholder admitted without hint flow: eligible=%v reason=%q", plain.Eligible(), plain.Reason())
+		}
+	})
+
+	t.Run("placeholder DOM state stays eligible", func(t *testing.T) {
+		guard := newGuard()
+		channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+		channel.observeDOMState(renderedDOMState{Content: hintTestPlaceholderContent()})
+		if !guard.Eligible() {
+			t.Fatalf("placeholder DOM state rejected: %s", guard.Reason())
+		}
+	})
+
+	t.Run("invalid placeholder snapshots disqualify captures", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			mutate func(*renderedContentState)
+		}{
+			{name: "hidden by opacity", mutate: func(c *renderedContentState) { c.Visible = false }},
+			{name: "transparent ancestor", mutate: func(c *renderedContentState) { c.PlaceholderVisible = false }},
+			{name: "hidden descendant markup", mutate: func(c *renderedContentState) { c.PlaceholderPlainText = false }},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				guard := newGuard()
+				guard.ObserveVisibleLine("ck-train>")
+				channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+				content := hintTestPlaceholderContent()
+				tc.mutate(&content)
+				channel.observeDOMState(renderedDOMState{Content: content})
+				if guard.Eligible() || guard.Reason() != "rendered_unaccounted" {
+					t.Fatalf("invalid placeholder snapshot not rejected: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+				}
+			})
+		}
+	})
+
+	t.Run("successful hint heading and body lines pass", func(t *testing.T) {
+		guard := newGuard()
+		heading := expectedHintHeading(expected)
+		guard.ObserveVisibleLine(heading)
+		for _, line := range hintBodyLines(expected.Body) {
+			guard.ObserveVisibleLine(line)
+		}
+		if !guard.Eligible() {
+			t.Fatalf("expected hint lines rejected: %s", guard.Reason())
+		}
+		if _, ok := guard.allowedLines[heading]; !ok {
+			t.Fatalf("heading missing from ordinary allowlist: %q", heading)
+		}
+		if _, trusted := guard.trustedLines[heading]; trusted {
+			t.Fatalf("heading unexpectedly trusted: %q", heading)
+		}
+		for _, line := range hintBodyLines(expected.Body) {
+			if _, ok := guard.allowedLines[line]; !ok {
+				t.Fatalf("body line missing from ordinary allowlist: %q", line)
+			}
+			if _, trusted := guard.trustedLines[line]; trusted {
+				t.Fatalf("body line unexpectedly trusted: %q", line)
+			}
+		}
+
+		channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+		channel.observeDOMState(renderedDOMState{Content: hintTestRenderedContent(expected)})
+		if !guard.Eligible() {
+			t.Fatalf("rendered hint DOM state rejected: %s", guard.Reason())
+		}
+	})
+
+	t.Run("guard approval alone does not satisfy structural validation", func(t *testing.T) {
+		guard := newGuard()
+		heading := expectedHintHeading(expected)
+		guard.ObserveVisibleLine(heading)
+		if !guard.Eligible() {
+			t.Fatalf("heading line not guard-approved: %s", guard.Reason())
+		}
+		partial := renderedContentState{
+			Present:        true,
+			Visible:        true,
+			HeadingPresent: true,
+			HeadingVisible: true,
+			HeadingText:    heading,
+		}
+		if err := validateRenderedHint(partial, expected); err == nil {
+			t.Fatal("guard-approved partial DOM passed structural validation")
+		}
+	})
+
+	t.Run("unexpected extra visible content disqualifies captures", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			extraText  string
+			wantReason string
+		}{
+			{name: "allowlisted extra text", extraText: guiContentPlaceholder, wantReason: "rendered_unaccounted"},
+			{name: "unknown extra text", extraText: "Unrelated visible text", wantReason: "unknown_visible_text"},
+			{name: "sensitive extra text", extraText: "SENTINEL_TRANSIENT_OUTPUT", wantReason: "sensitive_content"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				guard := newGuard()
+				guard.ObserveVisibleLine("ck-train>")
+				channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+				content := hintTestRenderedContent(expected)
+				content.ExtraVisible = true
+				content.ExtraText = tc.extraText
+				channel.observeDOMState(renderedDOMState{Content: content})
+				if guard.Eligible() || guard.Reason() != tc.wantReason {
+					t.Fatalf("extra content not rejected as %q: eligible=%v reason=%q", tc.wantReason, guard.Eligible(), guard.Reason())
+				}
+			})
+		}
+	})
+
+	t.Run("inexact or wrong hint DOM content disqualifies captures", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			mutate     func(*renderedContentState)
+			wantReason string
+		}{
+			{
+				name: "truncated heading substring",
+				mutate: func(c *renderedContentState) {
+					c.HeadingText = "Hinweis 1: Pod"
+				},
+				wantReason: "rendered_unaccounted",
+			},
+			{
+				name: "truncated body line substring",
+				mutate: func(c *renderedContentState) {
+					c.BodyText = "Sieh dir die Pods"
+				},
+				wantReason: "rendered_unaccounted",
+			},
+			{
+				name: "swapped heading and body",
+				mutate: func(c *renderedContentState) {
+					c.HeadingText = expected.Body
+					c.BodyText = expectedHintHeading(expected)
+				},
+				wantReason: "rendered_unaccounted",
+			},
+			{
+				name: "wrong but allowlisted heading",
+				mutate: func(c *renderedContentState) {
+					c.HeadingText = expected.Title
+				},
+				wantReason: "rendered_unaccounted",
+			},
+			{
+				name: "wrong but allowlisted body line",
+				mutate: func(c *renderedContentState) {
+					c.BodyText = "Achte auf Status."
+				},
+				wantReason: "rendered_unaccounted",
+			},
+			{
+				name: "hidden by opacity",
+				mutate: func(c *renderedContentState) {
+					c.Visible = false
+				},
+				wantReason: "rendered_unaccounted",
+			},
+			{
+				name: "transparent ancestor heading",
+				mutate: func(c *renderedContentState) {
+					c.HeadingVisible = false
+				},
+				wantReason: "rendered_unaccounted",
+			},
+			{
+				name: "hidden descendant markup in heading",
+				mutate: func(c *renderedContentState) {
+					c.HeadingPlainText = false
+				},
+				wantReason: "rendered_unaccounted",
+			},
+			{
+				name: "display contents extra text",
+				mutate: func(c *renderedContentState) {
+					c.ExtraVisible = true
+					c.ExtraText = "Zusatztext"
+				},
+				wantReason: "unknown_visible_text",
+			},
+			{
+				name: "zero-height overflow wrapper extra text",
+				mutate: func(c *renderedContentState) {
+					c.ExtraVisible = true
+					c.ExtraText = "Sichtbarer Zusatz"
+				},
+				wantReason: "unknown_visible_text",
+			},
+			{
+				name: "sensitive wrong heading",
+				mutate: func(c *renderedContentState) {
+					c.HeadingText = "SENTINEL_TRANSIENT_OUTPUT"
+				},
+				wantReason: "sensitive_content",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				guard := newGuard()
+				guard.ObserveVisibleLine("ck-train>")
+				channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+				content := hintTestRenderedContent(expected)
+				tc.mutate(&content)
+				channel.observeDOMState(renderedDOMState{Content: content})
+				if guard.Eligible() || guard.Reason() != tc.wantReason {
+					t.Fatalf("inexact hint content not rejected as %q: eligible=%v reason=%q", tc.wantReason, guard.Eligible(), guard.Reason())
+				}
+			})
+		}
+	})
+
+	t.Run("sensitive fixture-derived hint lines remain screened", func(t *testing.T) {
+		sensitive := firstHintExpectation{Title: "Titel", Body: "secret token"}
+		guard := buildMediaGuard(expectedURL, channelEnv{FirstHint: sensitive})
+		guard.ObserveNavigation(expectedURL, 200)
+		if _, ok := guard.allowedLines["secret token"]; !ok {
+			t.Fatal("sensitive body line missing from ordinary allowlist")
+		}
+		if _, trusted := guard.trustedLines["secret token"]; trusted {
+			t.Fatal("sensitive body line registered as trusted")
+		}
+		guard.ObserveVisibleLine("secret token")
+		if guard.Eligible() || guard.Reason() != "sensitive_content" {
+			t.Fatalf("sensitive hint line not screened: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+	})
+
+	t.Run("non-hint flows ignore content box observations", func(t *testing.T) {
+		guard := buildMediaGuard(expectedURL, channelEnv{})
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		channel := &guiChannel{guard: guard}
+		content := hintTestRenderedContent(expected)
+		content.ExtraVisible = true
+		content.ExtraText = "SENTINEL_TRANSIENT_OUTPUT"
+		channel.observeDOMState(renderedDOMState{Content: content})
+		if !guard.Eligible() {
+			t.Fatalf("non-hint capture unexpectedly changed: %s", guard.Reason())
+		}
+	})
+}
+
+func TestGUIHintObservationAfterValidationFailure(t *testing.T) {
+	const expectedURL = "http://127.0.0.1:8080/challenges/broken-image"
+	expected := firstHintExpectation{
+		Title: "Pod-Status prüfen",
+		Body:  "Sieh dir die Pods an.",
+	}
+	newGuard := func() *mediaGuard {
+		guard := buildMediaGuard(expectedURL, channelEnv{FirstHint: expected})
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		return guard
+	}
+	completeState := func(content renderedContentState) renderedDOMState {
+		return renderedDOMState{
+			StatusPresent:   true,
+			ResultsPresent:  true,
+			TerminalPresent: true,
+			Content:         content,
+		}
+	}
+
+	t.Run("placeholder intermediate stays eligible and polling continues", func(t *testing.T) {
+		guard := newGuard()
+		channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+		outcome, err := channel.observePolledHintState(completeState(hintTestPlaceholderContent()), expected)
+		if outcome != polledHintPending || err != nil {
+			t.Fatalf("placeholder intermediate outcome=%v err=%v", outcome, err)
+		}
+		if !guard.Eligible() {
+			t.Fatalf("placeholder intermediate disqualified guard: %s", guard.Reason())
+		}
+		outcome, err = channel.observePolledHintState(completeState(hintTestRenderedContent(expected)), expected)
+		if outcome != polledHintAccepted || err != nil {
+			t.Fatalf("exact render after placeholder outcome=%v err=%v", outcome, err)
+		}
+		if !guard.Eligible() {
+			t.Fatalf("exact render after placeholder made capture ineligible: %s", guard.Reason())
+		}
+	})
+
+	t.Run("same snapshot observation succeeds with complete DOM", func(t *testing.T) {
+		guard := newGuard()
+		channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+		outcome, err := channel.observePolledHintState(completeState(hintTestRenderedContent(expected)), expected)
+		if outcome != polledHintAccepted || err != nil {
+			t.Fatalf("valid observation outcome=%v err=%v", outcome, err)
+		}
+		if !guard.Eligible() {
+			t.Fatalf("valid rendered hint observation made capture ineligible: %s", guard.Reason())
+		}
+	})
+
+	t.Run("observation failure after validation fails the hint step", func(t *testing.T) {
+		guard := newGuard()
+		channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+		state := renderedDOMState{
+			Content: hintTestRenderedContent(expected),
+		}
+		outcome, err := channel.observePolledHintState(state, expected)
+		if outcome != polledHintFailed || err == nil || !strings.Contains(err.Error(), "gui_hint_render_incomplete") {
+			t.Fatalf("incomplete rendered observation outcome=%v err=%v", outcome, err)
+		}
+		if guard.Eligible() || guard.Reason() != "rendered_unaccounted" {
+			t.Fatalf("incomplete observation not disqualified: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+	})
+
+	t.Run("evaluation failure disqualifies but later exact render succeeds", func(t *testing.T) {
+		guard := newGuard()
+		channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+		outcome := channel.observePolledHintReadError(errors.New("evaluation failed"))
+		if outcome != polledHintPending {
+			t.Fatalf("read error outcome = %v, want pending", outcome)
+		}
+		if guard.Eligible() || guard.Reason() != "rendered_unaccounted" {
+			t.Fatalf("read error not disqualified: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+		outcome, err := channel.observePolledHintState(completeState(hintTestRenderedContent(expected)), expected)
+		if outcome != polledHintAccepted || err != nil {
+			t.Fatalf("exact render after read error outcome=%v err=%v", outcome, err)
+		}
+		if guard.Eligible() || guard.Reason() != "rendered_unaccounted" {
+			t.Fatalf("read error disqualification not sticky: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+	})
+
+	t.Run("repeated evaluation failures remain pending and disqualified", func(t *testing.T) {
+		guard := newGuard()
+		channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+		for attempt := 0; attempt < 3; attempt++ {
+			outcome := channel.observePolledHintReadError(errors.New("evaluation failed"))
+			if outcome != polledHintPending {
+				t.Fatalf("attempt %d outcome = %v, want pending", attempt, outcome)
+			}
+		}
+		if guard.Eligible() || guard.Reason() != "rendered_unaccounted" {
+			t.Fatalf("repeated read errors not disqualified: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+	})
+
+	t.Run("read error preserves existing sensitive reason", func(t *testing.T) {
+		guard := newGuard()
+		channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+		content := hintTestRenderedContent(expected)
+		content.HeadingText = "SENTINEL_TRANSIENT_OUTPUT"
+		outcome, err := channel.observePolledHintState(completeState(content), expected)
+		if outcome != polledHintPending || err == nil {
+			t.Fatalf("sensitive intermediate outcome=%v err=%v", outcome, err)
+		}
+		if guard.Eligible() || guard.Reason() != "sensitive_content" {
+			t.Fatalf("sensitive intermediate reason changed: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+		outcome = channel.observePolledHintReadError(errors.New("evaluation failed"))
+		if outcome != polledHintPending {
+			t.Fatalf("read error outcome = %v, want pending", outcome)
+		}
+		if guard.Eligible() || guard.Reason() != "sensitive_content" {
+			t.Fatalf("read error overwrote sensitive reason: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+	})
+
+	t.Run("read error nil guard is safe", func(t *testing.T) {
+		channel := &guiChannel{}
+		if outcome := channel.observePolledHintReadError(errors.New("evaluation failed")); outcome != polledHintPending {
+			t.Fatalf("nil guard read error outcome = %v, want pending", outcome)
+		}
+		var nilChannel *guiChannel
+		if outcome := nilChannel.observePolledHintReadError(errors.New("evaluation failed")); outcome != polledHintPending {
+			t.Fatalf("nil channel read error outcome = %v, want pending", outcome)
+		}
+	})
+
+	t.Run("persistent read errors bounded by canceled context remain disqualified", func(t *testing.T) {
+		guard := newGuard()
+		channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+		if outcome := channel.observePolledHintReadError(errors.New("evaluation failed")); outcome != polledHintPending {
+			t.Fatalf("read error outcome = %v, want pending", outcome)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := channel.waitRenderedFirstHint(ctx, expected); err == nil || err.Error() != "gui_hint_render_timeout" {
+			t.Fatalf("canceled hint wait error = %v, want gui_hint_render_timeout", err)
+		}
+		if guard.Eligible() || guard.Reason() != "rendered_unaccounted" {
+			t.Fatalf("disqualification not preserved on bounded failure: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+	})
+
+	t.Run("truncated intermediate disqualifies but later exact render succeeds", func(t *testing.T) {
+		guard := newGuard()
+		channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+		content := hintTestRenderedContent(expected)
+		content.BodyText = "Sieh dir die Pods"
+		outcome, err := channel.observePolledHintState(completeState(content), expected)
+		if outcome != polledHintPending || err == nil || !strings.Contains(err.Error(), "body_mismatch") {
+			t.Fatalf("truncated intermediate outcome=%v err=%v", outcome, err)
+		}
+		if guard.Eligible() || guard.Reason() != "rendered_unaccounted" {
+			t.Fatalf("truncated intermediate not disqualified: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+		outcome, err = channel.observePolledHintState(completeState(hintTestRenderedContent(expected)), expected)
+		if outcome != polledHintAccepted || err != nil {
+			t.Fatalf("exact render after truncated intermediate outcome=%v err=%v", outcome, err)
+		}
+		if guard.Eligible() || guard.Reason() != "rendered_unaccounted" {
+			t.Fatalf("disqualification not sticky after exact render: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+	})
+
+	t.Run("allowlisted-wrong intermediate disqualifies", func(t *testing.T) {
+		guard := newGuard()
+		channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+		content := hintTestRenderedContent(expected)
+		content.HeadingText = expected.Title
+		outcome, err := channel.observePolledHintState(completeState(content), expected)
+		if outcome != polledHintPending || err == nil || !strings.Contains(err.Error(), "heading_mismatch") {
+			t.Fatalf("allowlisted-wrong intermediate outcome=%v err=%v", outcome, err)
+		}
+		if guard.Eligible() || guard.Reason() != "rendered_unaccounted" {
+			t.Fatalf("allowlisted-wrong intermediate not disqualified: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+	})
+
+	t.Run("sensitive intermediate disqualifies with sensitive reason", func(t *testing.T) {
+		guard := newGuard()
+		channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+		content := hintTestRenderedContent(expected)
+		content.HeadingText = "SENTINEL_TRANSIENT_OUTPUT"
+		outcome, err := channel.observePolledHintState(completeState(content), expected)
+		if outcome != polledHintPending || err == nil || !strings.Contains(err.Error(), "heading_mismatch") {
+			t.Fatalf("sensitive intermediate outcome=%v err=%v", outcome, err)
+		}
+		if guard.Eligible() || guard.Reason() != "sensitive_content" {
+			t.Fatalf("sensitive intermediate reason changed: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+		outcome, err = channel.observePolledHintState(completeState(hintTestRenderedContent(expected)), expected)
+		if outcome != polledHintAccepted || err != nil {
+			t.Fatalf("exact render after sensitive intermediate outcome=%v err=%v", outcome, err)
+		}
+		if guard.Eligible() || guard.Reason() != "sensitive_content" {
+			t.Fatalf("sensitive disqualification not sticky: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+	})
+
+	t.Run("extra text intermediate disqualifies during polling", func(t *testing.T) {
+		guard := newGuard()
+		channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+		content := hintTestRenderedContent(expected)
+		content.ExtraVisible = true
+		content.ExtraText = "Sichtbarer Zusatz"
+		outcome, err := channel.observePolledHintState(completeState(content), expected)
+		if outcome != polledHintPending || err == nil || !strings.Contains(err.Error(), "content_extra") {
+			t.Fatalf("extra text intermediate outcome=%v err=%v", outcome, err)
+		}
+		if guard.Eligible() || guard.Reason() != "unknown_visible_text" {
+			t.Fatalf("extra text intermediate not disqualified: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+		outcome, err = channel.observePolledHintState(completeState(hintTestRenderedContent(expected)), expected)
+		if outcome != polledHintAccepted || err != nil {
+			t.Fatalf("exact render after extra text intermediate outcome=%v err=%v", outcome, err)
+		}
+		if guard.Eligible() || guard.Reason() != "unknown_visible_text" {
+			t.Fatalf("extra text disqualification not sticky: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+	})
+
+	t.Run("invalid placeholder intermediate disqualifies during polling", func(t *testing.T) {
+		guard := newGuard()
+		channel := &guiChannel{guard: guard, expectedFirstHint: expected}
+		content := hintTestPlaceholderContent()
+		content.PlaceholderText = "Anderer Platzhalter"
+		outcome, err := channel.observePolledHintState(completeState(content), expected)
+		if outcome != polledHintPending || err == nil || !strings.Contains(err.Error(), "content_stale") {
+			t.Fatalf("invalid placeholder intermediate outcome=%v err=%v", outcome, err)
+		}
+		if guard.Eligible() || guard.Reason() != "unknown_visible_text" {
+			t.Fatalf("invalid placeholder intermediate not disqualified: eligible=%v reason=%q", guard.Eligible(), guard.Reason())
+		}
+	})
 }

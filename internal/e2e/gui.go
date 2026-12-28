@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -27,9 +28,12 @@ const (
 	guiStartTimeout          = 15 * time.Second
 	guiCommandTimeout        = 25 * time.Second
 	guiVerifyTimeout         = 20 * time.Second
+	guiHintTimeout           = 20 * time.Second
 	guiBrowserStartupTimeout = 15 * time.Second
 	guiPollInterval          = 25 * time.Millisecond
 	guiLocale                = "de"
+	guiFirstHintLevel        = 1
+	guiContentPlaceholder    = "Wähle einen Hinweis oder lass dir die Musterlösung anzeigen."
 )
 
 type guiChannelOptions struct{}
@@ -362,6 +366,7 @@ type guiChannel struct {
 	expectedChecks      []challenges.Check
 	expectedURL         string
 	expectedWSURL       string
+	expectedFirstHint   firstHintExpectation
 }
 
 func newGUIChannel(options guiChannelOptions) *guiChannel {
@@ -414,6 +419,13 @@ func (g *guiChannel) Start(parent context.Context, env channelEnv) error {
 	g.expectedWSURL = expectedWSURL
 	g.expectedChecks = append([]challenges.Check(nil), env.ExpectedChecks...)
 	g.guard = buildMediaGuard(expectedURL, env)
+	g.mu.Lock()
+	if env.FirstHint.Present() {
+		g.expectedFirstHint = env.FirstHint
+	} else {
+		g.expectedFirstHint = firstHintExpectation{}
+	}
+	g.mu.Unlock()
 
 	exampleCtx, cancelExample, err := newExampleBrowserContext(env.Browser)
 	if err != nil || exampleCtx == nil {
@@ -499,6 +511,11 @@ func (g *guiChannel) Start(parent context.Context, env channelEnv) error {
 	if err := observer.TerminalIntegrityError(); err != nil {
 		g.failClosedRendered(opCtx, "terminal_disconnected")
 		return err
+	}
+	if env.FirstHint.Present() {
+		if err := g.verifyFirstHint(parent, env, observer); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -834,11 +851,31 @@ func buildMediaGuard(expectedURL string, env channelEnv) *mediaGuard {
 	allowedCommandLines, trustedCommandLines := allowedCommandOutputLines(env.Commands)
 	allowed = append(allowed, allowedCommandLines...)
 	trusted = append(trusted, trustedCommandLines...)
+	if env.FirstHint.Present() {
+		trusted = append(trusted, guiContentPlaceholder)
+		allowed = append(allowed, expectedHintHeading(env.FirstHint))
+		allowed = append(allowed, hintBodyLines(env.FirstHint.Body)...)
+	}
 	guard := newMediaGuard(expectedURL, allowed, patterns)
 	for _, line := range trusted {
 		guard.AllowTrustedLine(line)
 	}
 	return guard
+}
+
+func expectedHintHeading(expected firstHintExpectation) string {
+	return fmt.Sprintf("Hinweis %d: %s", guiFirstHintLevel, expected.Title)
+}
+
+func hintBodyLines(body string) []string {
+	lines := make([]string, 0)
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			lines = append(lines, trimmed)
+		}
+	}
+	return lines
 }
 
 func (g *guiChannel) waitReady(ctx context.Context) error {
@@ -934,6 +971,253 @@ func waitForFinishedPOST(ctx context.Context, observer *guiObserver, endpoint st
 			return "", 0, errors.New("gui_request_timeout")
 		}
 	}
+}
+
+func (g *guiChannel) retainedFirstHint() firstHintExpectation {
+	if g == nil {
+		return firstHintExpectation{}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.expectedFirstHint
+}
+
+func (g *guiChannel) expectsFirstHint() bool {
+	return g.retainedFirstHint().Present()
+}
+
+func (g *guiChannel) verifyFirstHint(parent context.Context, env channelEnv, observer *guiObserver) error {
+	opCtx, cancel := g.operationContext(parent, guiHintTimeout)
+	defer cancel()
+	if observer == nil {
+		return errors.New("gui_observer_missing")
+	}
+	if err := observer.TerminalIntegrityError(); err != nil {
+		g.failClosedRendered(opCtx, "terminal_disconnected")
+		return err
+	}
+	state, err := readRenderedDOMState(opCtx)
+	if err != nil {
+		g.failClosedRendered(opCtx, "rendered_unaccounted")
+		return errors.New("gui_hint_state_unavailable")
+	}
+	if err := validateHintPlaceholderState(state); err != nil {
+		g.failClosedRendered(opCtx, "rendered_unaccounted")
+		return err
+	}
+	boundary := observer.NextRequestOrder()
+	selector := fmt.Sprintf(`[data-action="hint"][data-hint-level="%d"]`, guiFirstHintLevel-1)
+	if err := browserDo(opCtx, chromedp.Click(chromedp.CSS(selector))); err != nil {
+		g.failClosedRendered(opCtx, "api_failure")
+		return errors.New("gui_hint_click_failed")
+	}
+	endpoint := channelAPIEndpoint(env, fmt.Sprintf("/hints/%d", guiFirstHintLevel))
+	requestID, status, err := waitForFinishedGET(opCtx, observer, endpoint, boundary)
+	if err != nil {
+		reason := "api_failure"
+		if strings.HasPrefix(err.Error(), "terminal_") {
+			reason = "terminal_disconnected"
+		}
+		g.failClosedRendered(opCtx, reason)
+		return err
+	}
+	result, err := browserCall(opCtx, network.GetResponseBody, network.GetResponseBodyParams{RequestID: requestID})
+	if err != nil {
+		g.failClosedRendered(opCtx, "api_failure")
+		return errors.New("gui_response_body_failed")
+	}
+	if err := validateHintAPIResponse(status, result.Body, env.FirstHint); err != nil {
+		reason := "malformed_response"
+		if status != http.StatusOK {
+			reason = "api_failure"
+		}
+		g.failClosedRendered(opCtx, reason)
+		return errors.New("gui_hint_response_invalid")
+	}
+	observer.recordAction("hint", requestID, status, string(result.Body))
+	if err := g.waitRenderedFirstHint(opCtx, env.FirstHint); err != nil {
+		g.failClosedRendered(opCtx, "render_mismatch")
+		return err
+	}
+	if err := observer.TerminalIntegrityError(); err != nil {
+		g.failClosedRendered(opCtx, "terminal_disconnected")
+		return err
+	}
+	return nil
+}
+
+func waitForFinishedGET(ctx context.Context, observer *guiObserver, endpoint string, boundary int64) (network.RequestID, int64, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", 0, errors.New("gui_hint_request_timeout")
+		}
+		if err := observer.TerminalIntegrityError(); err != nil {
+			return "", 0, err
+		}
+		if id, code, ok := observer.FindFinishedGETExact(endpoint, boundary); ok {
+			return id, code, nil
+		}
+		if err := sleepWithContext(ctx, guiPollInterval); err != nil {
+			return "", 0, errors.New("gui_hint_request_timeout")
+		}
+	}
+}
+
+type polledHintOutcome int
+
+const (
+	polledHintPending polledHintOutcome = iota
+	polledHintAccepted
+	polledHintFailed
+)
+
+func (g *guiChannel) waitRenderedFirstHint(ctx context.Context, expected firstHintExpectation) error {
+	var lastErr error
+	for {
+		if err := ctx.Err(); err != nil {
+			return hintRenderError(lastErr)
+		}
+		state, err := readRenderedDOMState(ctx)
+		if err == nil {
+			outcome, pollErr := g.observePolledHintState(state, expected)
+			switch outcome {
+			case polledHintAccepted:
+				return nil
+			case polledHintFailed:
+				return pollErr
+			default:
+				if pollErr != nil {
+					lastErr = pollErr
+				}
+			}
+		} else {
+			_ = g.observePolledHintReadError(err)
+		}
+		if err := sleepWithContext(ctx, guiPollInterval); err != nil {
+			return hintRenderError(lastErr)
+		}
+	}
+}
+
+// observePolledHintState accounts one snapshot observed while waiting for the
+// first hint render. Only a validated placeholder is an eligible transitional
+// snapshot; any other invalid snapshot is observed by the media guard before
+// polling continues so capture disqualification is sticky. Exact content
+// commits same-snapshot observation and succeeds.
+func (g *guiChannel) observePolledHintState(state renderedDOMState, expected firstHintExpectation) (polledHintOutcome, error) {
+	if validateHintPlaceholderState(state) == nil {
+		return polledHintPending, nil
+	}
+	validationErr := validateRenderedHint(state.Content, expected)
+	if validationErr != nil {
+		_ = g.observeRenderedState(state)
+		return polledHintPending, validationErr
+	}
+	if err := g.observeRenderedState(state); err != nil {
+		if g.guard != nil {
+			g.guard.Disqualify("rendered_unaccounted")
+		}
+		return polledHintFailed, errors.New("gui_hint_render_incomplete")
+	}
+	return polledHintAccepted, nil
+}
+
+// observePolledHintReadError accounts a failed DOM snapshot read during hint
+// polling. Capture eligibility is disqualified immediately while polling stays
+// bounded by the existing operation deadline.
+func (g *guiChannel) observePolledHintReadError(err error) polledHintOutcome {
+	_ = err
+	if g != nil && g.guard != nil {
+		g.guard.Disqualify("rendered_unaccounted")
+	}
+	return polledHintPending
+}
+
+func hintRenderError(lastErr error) error {
+	if lastErr != nil && strings.Contains(lastErr.Error(), "mismatch") {
+		return errors.New("gui_hint_render_mismatch")
+	}
+	return errors.New("gui_hint_render_timeout")
+}
+
+func validateHintAPIResponse(status int64, body []byte, expected firstHintExpectation) error {
+	if status != http.StatusOK {
+		return fmt.Errorf("hint response returned HTTP status %d", status)
+	}
+	fields, err := decodeStrictJSONObject(body, map[string]struct{}{
+		"ok": {}, "level": {}, "title": {}, "content": {},
+	})
+	if err != nil {
+		return errors.New("hint response is not valid JSON")
+	}
+	okValue, err := decodeRequiredBool(fields["ok"], "ok")
+	if err != nil {
+		return errors.New("hint response ok is invalid")
+	}
+	if !okValue {
+		return errors.New("hint response ok is false")
+	}
+	if strings.TrimSpace(string(fields["level"])) != fmt.Sprintf("%d", guiFirstHintLevel) {
+		return errors.New("hint response level does not match")
+	}
+	title, err := decodeOptionalString(fields["title"], "title")
+	if err != nil || title != expected.Title {
+		return errors.New("hint response title does not match fixture")
+	}
+	content, err := decodeOptionalString(fields["content"], "content")
+	if err != nil || content != expected.Body {
+		return errors.New("hint response content does not match fixture")
+	}
+	return nil
+}
+
+func validateHintPlaceholderState(state renderedDOMState) error {
+	content := state.Content
+	if !content.Present || !content.Visible {
+		return errors.New("gui_hint_content_missing")
+	}
+	if content.HeadingPresent || content.BodyPresent {
+		return errors.New("gui_hint_content_stale")
+	}
+	if content.ExtraVisible {
+		return errors.New("gui_hint_content_unexpected")
+	}
+	if !content.PlaceholderPresent || !content.PlaceholderVisible || !content.PlaceholderPlainText ||
+		strings.TrimSpace(content.PlaceholderText) != guiContentPlaceholder {
+		return errors.New("gui_hint_placeholder_missing")
+	}
+	return nil
+}
+
+func validateRenderedHint(content renderedContentState, expected firstHintExpectation) error {
+	if !content.Present || !content.Visible {
+		return errors.New("gui_hint_content_missing")
+	}
+	if content.ExtraVisible {
+		return errors.New("gui_hint_content_extra")
+	}
+	if content.PlaceholderPresent {
+		return errors.New("gui_hint_content_stale")
+	}
+	if !content.HeadingPresent || !content.HeadingVisible || !content.HeadingPlainText {
+		return errors.New("gui_hint_heading_missing")
+	}
+	if strings.TrimSpace(content.HeadingText) != expectedHintHeading(expected) {
+		return errors.New("gui_hint_heading_mismatch")
+	}
+	if !content.BodyPresent || !content.BodyVisible || !content.BodyPlainText {
+		return errors.New("gui_hint_body_missing")
+	}
+	if normalizeHintBodyText(content.BodyText) != normalizeHintBodyText(expected.Body) {
+		return errors.New("gui_hint_body_mismatch")
+	}
+	return nil
+}
+
+func normalizeHintBodyText(value string) string {
+	normalized := strings.ReplaceAll(value, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	return strings.TrimRight(normalized, " \t\n")
 }
 
 func (g *guiChannel) waitStatusText(ctx context.Context, expected string, timeout time.Duration) error {
@@ -1669,22 +1953,128 @@ type renderedDOMRow struct {
 	Detail  string `json:"detail"`
 }
 
+type renderedContentState struct {
+	Present              bool   `json:"present"`
+	Visible              bool   `json:"visible"`
+	PlaceholderPresent   bool   `json:"placeholderPresent"`
+	PlaceholderVisible   bool   `json:"placeholderVisible"`
+	PlaceholderPlainText bool   `json:"placeholderPlainText"`
+	PlaceholderText      string `json:"placeholderText"`
+	HeadingPresent       bool   `json:"headingPresent"`
+	HeadingVisible       bool   `json:"headingVisible"`
+	HeadingPlainText     bool   `json:"headingPlainText"`
+	HeadingText          string `json:"headingText"`
+	BodyPresent          bool   `json:"bodyPresent"`
+	BodyVisible          bool   `json:"bodyVisible"`
+	BodyPlainText        bool   `json:"bodyPlainText"`
+	BodyText             string `json:"bodyText"`
+	ExtraVisible         bool   `json:"extraVisible"`
+	ExtraText            string `json:"extraText"`
+}
+
 type renderedDOMState struct {
-	StatusPresent   bool             `json:"statusPresent"`
-	ResultsPresent  bool             `json:"resultsPresent"`
-	TerminalPresent bool             `json:"terminalPresent"`
-	StatusText      string           `json:"statusText"`
-	StatusClass     string           `json:"statusClass"`
-	TerminalStatus  string           `json:"terminalStatus"`
-	TerminalClass   string           `json:"terminalClass"`
-	Rows            []renderedDOMRow `json:"rows"`
+	StatusPresent   bool                 `json:"statusPresent"`
+	ResultsPresent  bool                 `json:"resultsPresent"`
+	TerminalPresent bool                 `json:"terminalPresent"`
+	StatusText      string               `json:"statusText"`
+	StatusClass     string               `json:"statusClass"`
+	TerminalStatus  string               `json:"terminalStatus"`
+	TerminalClass   string               `json:"terminalClass"`
+	Rows            []renderedDOMRow     `json:"rows"`
+	Content         renderedContentState `json:"content"`
 }
 
 func readRenderedDOMState(ctx context.Context) (renderedDOMState, error) {
 	return evalGUIValue[renderedDOMState](ctx, `(() => {
+		const colorTransparent = (value) => {
+			if (!value) return false;
+			const normalized = value.replace(/\s+/g, '').toLowerCase();
+			if (normalized === 'transparent') return true;
+			const match = normalized.match(/^rgba?\((.*)\)$/);
+			if (!match) return false;
+			const parts = match[1].split(',');
+			if (parts.length < 4) return false;
+			const alpha = parseFloat(parts[3]);
+			return !Number.isNaN(alpha) && alpha <= 0;
+		};
+		const ancestorHidden = (el) => {
+			let current = el;
+			while (current && current.nodeType === Node.ELEMENT_NODE) {
+				const style = window.getComputedStyle(current);
+				if (!style) return true;
+				if (style.display === 'none') return true;
+				const opacity = parseFloat(style.opacity);
+				if (!Number.isNaN(opacity) && opacity <= 0) return true;
+				current = current.parentElement;
+			}
+			return false;
+		};
+		const textStyleVisible = (el) => {
+			if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+			if (ancestorHidden(el)) return false;
+			const style = window.getComputedStyle(el);
+			if (!style) return false;
+			if (style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+			return !colorTransparent(style.color);
+		};
+		const elementVisible = (el) => {
+			if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+			if (ancestorHidden(el)) return false;
+			const style = window.getComputedStyle(el);
+			if (!style) return false;
+			if (style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+			if (style.display === 'contents') return true;
+			const rect = el.getBoundingClientRect();
+			return rect.width > 0 && rect.height > 0;
+		};
+		const textVisible = (el) => elementVisible(el) && textStyleVisible(el);
+		const textNodeVisible = (node, parent) => {
+			if (!parent || !textStyleVisible(parent)) return false;
+			const text = (node.textContent || '').trim();
+			if (text === '') return false;
+			if (typeof document.createRange === 'function') {
+				const range = document.createRange();
+				range.selectNodeContents(node);
+				const rect = range.getBoundingClientRect();
+				if (!(rect.width > 0 && rect.height > 0)) return false;
+			}
+			return true;
+		};
+		const collectVisibleText = (node, out) => {
+			if (!node) return;
+			if (node.nodeType === Node.TEXT_NODE) {
+				if (textNodeVisible(node, node.parentElement)) {
+					out.push((node.textContent || '').trim());
+				}
+				return;
+			}
+			if (node.nodeType !== Node.ELEMENT_NODE) return;
+			if (ancestorHidden(node)) return;
+			for (const child of Array.from(node.childNodes || [])) {
+				collectVisibleText(child, out);
+			}
+		};
+		const plainTextElement = (el) => {
+			if (!el) return false;
+			for (const node of Array.from(el.childNodes)) {
+				if (node.nodeType === Node.ELEMENT_NODE) return false;
+			}
+			return true;
+		};
+		const directText = (el) => {
+			if (!el) return '';
+			let text = '';
+			for (const node of Array.from(el.childNodes)) {
+				if (node.nodeType === Node.TEXT_NODE) {
+					text += node.textContent || '';
+				}
+			}
+			return text;
+		};
 		const statusBox = document.getElementById('status-box');
 		const resultsList = document.getElementById('results-list');
 		const terminalStatus = document.getElementById('terminal-connection-status');
+		const contentBox = document.getElementById('content-box');
 		const status = statusBox ? statusBox.firstElementChild : null;
 		const rows = resultsList ? Array.from(resultsList.querySelectorAll('li')).map((item) => {
 			const strong = item.querySelector('strong');
@@ -1696,6 +2086,49 @@ func readRenderedDOMState(ctx context.Context) (renderedDOMState, error) {
 				detail: span ? (span.textContent || '') : ''
 			};
 		}) : [];
+		const content = {
+			present: !!contentBox,
+			visible: elementVisible(contentBox),
+			placeholderPresent: false,
+			placeholderVisible: false,
+			placeholderPlainText: false,
+			placeholderText: '',
+			headingPresent: false,
+			headingVisible: false,
+			headingPlainText: false,
+			headingText: '',
+			bodyPresent: false,
+			bodyVisible: false,
+			bodyPlainText: false,
+			bodyText: '',
+			extraVisible: false,
+			extraText: ''
+		};
+		if (contentBox) {
+			const children = Array.from(contentBox.children);
+			const heading = children.find((el) => el.tagName === 'H3') || null;
+			const body = children.find((el) => el.tagName === 'PRE') || null;
+			const placeholder = children.find((el) => el.tagName === 'P' && el.classList.contains('muted')) || null;
+			content.placeholderPresent = !!placeholder;
+			content.placeholderVisible = textVisible(placeholder);
+			content.placeholderPlainText = plainTextElement(placeholder);
+			content.placeholderText = directText(placeholder);
+			content.headingPresent = !!heading;
+			content.headingVisible = textVisible(heading);
+			content.headingPlainText = plainTextElement(heading);
+			content.headingText = directText(heading);
+			content.bodyPresent = !!body;
+			content.bodyVisible = textVisible(body);
+			content.bodyPlainText = plainTextElement(body);
+			content.bodyText = directText(body);
+			const extra = [];
+			for (const node of Array.from(contentBox.childNodes)) {
+				if (node.nodeType === Node.ELEMENT_NODE && (node === heading || node === body || node === placeholder)) continue;
+				collectVisibleText(node, extra);
+			}
+			content.extraVisible = extra.length > 0;
+			content.extraText = extra.join('\n');
+		}
 		return {
 			statusPresent: !!statusBox,
 			resultsPresent: !!resultsList,
@@ -1704,7 +2137,8 @@ func readRenderedDOMState(ctx context.Context) (renderedDOMState, error) {
 			statusClass: status ? (status.className || '') : '',
 			terminalStatus: terminalStatus ? (terminalStatus.textContent || '') : '',
 			terminalClass: terminalStatus ? (terminalStatus.className || '') : '',
-			rows: rows
+			rows: rows,
+			content: content
 		};
 	})()`)
 }
@@ -1718,14 +2152,22 @@ func (g *guiChannel) observeRenderedDOM(ctx context.Context) (renderedDOMState, 
 	if err != nil {
 		return renderedDOMState{}, err
 	}
-	if !state.StatusPresent || !state.ResultsPresent || !state.TerminalPresent {
+	if err := g.observeRenderedState(state); err != nil {
+		return state, err
+	}
+	return state, nil
+}
+
+func (g *guiChannel) observeRenderedState(state renderedDOMState) error {
+	hintContentIncomplete := g.expectsFirstHint() && (!state.Content.Present || !state.Content.Visible)
+	if !state.StatusPresent || !state.ResultsPresent || !state.TerminalPresent || hintContentIncomplete {
 		if g.guard != nil {
 			g.guard.Disqualify("rendered_unaccounted")
 		}
-		return state, errors.New("rendered_dom_incomplete")
+		return errors.New("rendered_dom_incomplete")
 	}
 	g.observeDOMState(state)
-	return state, nil
+	return nil
 }
 
 func (g *guiChannel) observeDOMState(state renderedDOMState) {
@@ -1751,6 +2193,37 @@ func (g *guiChannel) observeDOMState(state renderedDOMState) {
 			g.guard.ObserveVisibleText(row.Detail)
 		}
 	}
+	if expected := g.retainedFirstHint(); expected.Present() {
+		g.observeRenderedHintContent(state.Content, expected)
+	}
+}
+
+func (g *guiChannel) observeRenderedHintContent(content renderedContentState, expected firstHintExpectation) {
+	if g.guard == nil {
+		return
+	}
+	if validateHintPlaceholderState(renderedDOMState{Content: content}) == nil {
+		g.guard.ObserveVisibleLine(content.PlaceholderText)
+		return
+	}
+	if validateRenderedHint(content, expected) == nil {
+		g.guard.ObserveVisibleText(content.HeadingText)
+		g.guard.ObserveVisibleText(content.BodyText)
+		return
+	}
+	if content.PlaceholderVisible && strings.TrimSpace(content.PlaceholderText) != "" {
+		g.guard.ObserveVisibleLine(content.PlaceholderText)
+	}
+	if content.HeadingVisible && strings.TrimSpace(content.HeadingText) != "" {
+		g.guard.ObserveVisibleText(content.HeadingText)
+	}
+	if content.BodyVisible && strings.TrimSpace(content.BodyText) != "" {
+		g.guard.ObserveVisibleText(content.BodyText)
+	}
+	if content.ExtraVisible && strings.TrimSpace(content.ExtraText) != "" {
+		g.guard.ObserveVisibleText(content.ExtraText)
+	}
+	g.guard.Disqualify("rendered_unaccounted")
 }
 
 func (g *guiChannel) recordRenderedFailure(state renderedDOMState, reason string) {
@@ -1793,14 +2266,17 @@ type guiSocketState struct {
 }
 
 type guiRequestState struct {
-	id       network.RequestID
-	method   string
-	url      string
-	status   int64
-	finished bool
-	order    int64
-	action   string
-	body     string
+	id          network.RequestID
+	method      string
+	url         string
+	status      int64
+	finished    bool
+	failed      bool
+	redirect    bool
+	responseURL string
+	order       int64
+	action      string
+	body        string
 }
 
 type guiObserver struct {
@@ -1929,16 +2405,33 @@ func (o *guiObserver) HandleEvent(event any) {
 			}
 		}
 	case *network.EventRequestWillBeSent:
-		if typed.Request == nil || typed.Request.Method != "POST" {
+		if typed.Request == nil {
 			return
 		}
-		order := o.nextOrder
-		o.nextOrder++
-		o.requests[typed.RequestID] = &guiRequestState{
-			id:     typed.RequestID,
-			method: typed.Request.Method,
-			url:    typed.Request.URL,
-			order:  order,
+		switch typed.Request.Method {
+		case "POST":
+			order := o.nextOrder
+			o.nextOrder++
+			o.requests[typed.RequestID] = &guiRequestState{
+				id:     typed.RequestID,
+				method: typed.Request.Method,
+				url:    typed.Request.URL,
+				order:  order,
+			}
+		case "GET":
+			if existing := o.requests[typed.RequestID]; existing != nil {
+				existing.redirect = existing.redirect || typed.RedirectResponse != nil
+				return
+			}
+			order := o.nextOrder
+			o.nextOrder++
+			o.requests[typed.RequestID] = &guiRequestState{
+				id:       typed.RequestID,
+				method:   typed.Request.Method,
+				url:      typed.Request.URL,
+				order:    order,
+				redirect: typed.RedirectResponse != nil,
+			}
 		}
 	case *network.EventResponseReceived:
 		if typed.Response == nil {
@@ -1946,6 +2439,10 @@ func (o *guiObserver) HandleEvent(event any) {
 		}
 		if request := o.requests[typed.RequestID]; request != nil {
 			request.status = typed.Response.Status
+			request.responseURL = typed.Response.URL
+			if request.method == "GET" && isRedirectStatus(typed.Response.Status) {
+				request.redirect = true
+			}
 		}
 		if typed.Type == network.ResourceTypeDocument {
 			requestURL := typed.Response.URL
@@ -1961,6 +2458,10 @@ func (o *guiObserver) HandleEvent(event any) {
 	case *network.EventLoadingFinished:
 		if request := o.requests[typed.RequestID]; request != nil {
 			request.finished = true
+		}
+	case *network.EventLoadingFailed:
+		if request := o.requests[typed.RequestID]; request != nil {
+			request.failed = true
 		}
 	}
 }
@@ -2095,6 +2596,42 @@ func (o *guiObserver) FindFinishedPOSTExact(endpoint string, minOrder int64) (ne
 	return chosen.id, chosen.status, true
 }
 
+func (o *guiObserver) FindFinishedGETExact(endpoint string, minOrder int64) (network.RequestID, int64, bool) {
+	if o == nil {
+		return "", 0, false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var chosen *guiRequestState
+	for _, request := range o.requests {
+		if request.method != "GET" || !request.finished || request.failed || request.redirect || request.order < minOrder {
+			continue
+		}
+		if !sameEndpointURL(request.url, endpoint) {
+			continue
+		}
+		if request.responseURL == "" || !sameEndpointURL(request.responseURL, endpoint) {
+			continue
+		}
+		if chosen == nil || request.order < chosen.order {
+			chosen = request
+		}
+	}
+	if chosen == nil {
+		return "", 0, false
+	}
+	return chosen.id, chosen.status, true
+}
+
+func isRedirectStatus(status int64) bool {
+	switch status {
+	case 301, 302, 303, 307, 308:
+		return true
+	default:
+		return false
+	}
+}
+
 func sameEndpointURL(raw, expected string) bool {
 	parsedRaw, err := url.Parse(raw)
 	if err != nil {
@@ -2107,7 +2644,8 @@ func sameEndpointURL(raw, expected string) bool {
 	return parsedRaw.Scheme == parsedExpected.Scheme &&
 		strings.EqualFold(parsedRaw.Host, parsedExpected.Host) &&
 		parsedRaw.EscapedPath() == parsedExpected.EscapedPath() &&
-		parsedRaw.RawQuery == "" && parsedExpected.RawQuery == ""
+		parsedRaw.RawQuery == "" && !parsedRaw.ForceQuery &&
+		parsedExpected.RawQuery == "" && !parsedExpected.ForceQuery
 }
 
 // Screencast acknowledgement lifecycle shared by the chromedp backend and

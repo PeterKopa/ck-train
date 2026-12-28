@@ -563,6 +563,17 @@ when copying hint files. Preflight rejects unsupported manifests and unhandled
 source-namespace references in manifest and check scalars, except check `id`
 and `type` fields.
 
+On the `GUI` channel, the `broken-image` example
+(`internal/e2e/features/playability/broken-image.feature`, run through
+`make test-e2e`) also exercises the first hint flow after Start: it clicks the
+first hint button, observes the browser issuing
+`GET /api/challenges/broken-image/hints/1`, validates the localized response
+against the materialized fixture expectation, and asserts that the visible
+`#content-box` renders the localized `Hinweis 1: <title>` heading and fixture
+body. The hint step uses a bounded operation context for the click, request,
+response, and rendering assertions, and fails closed with explicit errors when
+the request, payload, or rendered DOM differs from the fixture.
+
 Cluster-free tests run with `go test ./...` and `make test` (including the E2E
 unit tests, which use fakes and a minimal fake CDP endpoint and do not need a
 cluster, Docker, Trivy, or a browser). The live opt-in Go test
