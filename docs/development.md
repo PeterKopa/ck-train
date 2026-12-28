@@ -817,11 +817,17 @@ This lets Kubernetes libraries choose when to migrate their imports. Minor
 and patch updates remain enabled. The project's direct YAML v4 dependency
 follows the regular Go module rules.
 
-For example, major updates to two Go modules get separate pull requests.
-Minor and patch updates still share `renovate/go-modules` or
-`renovate/kubernetes-modules`. If a major update adds an unused module path,
-`go mod tidy -diff` fails until a manual or upstream migration updates the
-imports. Other updates can proceed independently.
+For major updates in both Go module groups, `gomodUpdateImportPaths` lets
+Renovate rewrite versioned imports in Go source files before running
+`go mod tidy`. The workflow uses `actions/setup-go` to select the Go version
+from `go.mod` and add the Go binary directory to `PATH`. Renovate installs
+`github.com/marwan-at-work/mod` at the version pinned by `constraints.gomodMod`
+in `renovate.json` when it needs to migrate imports.
+
+Review each major update for API changes and compatibility with related
+modules. Indirect dependencies may still need an upstream migration.
+Minor and patch updates continue to share `renovate/go-modules` or
+`renovate/kubernetes-modules`.
 
 ### Merge Confidence
 

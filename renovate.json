@@ -12,6 +12,7 @@
   "prHourlyLimit": 0,
   "prConcurrentLimit": 0,
   "separateMajorMinor": true,
+  "constraints": { "gomodMod": "v0.10.0" },
   "minimumReleaseAge": "7 days",
   "vulnerabilityAlerts": {
     "minimumReleaseAge": null
@@ -152,7 +153,7 @@
       "matchDepTypes": ["require", "indirect"],
       "matchPackageNames": ["!k8s.io/**", "!sigs.k8s.io/**"],
       "enabled": true,
-      "postUpdateOptions": ["gomodTidy"],
+      "postUpdateOptions": ["gomodTidy", "gomodUpdateImportPaths"],
       "constraintsFiltering": "strict"
     },
     {
@@ -163,7 +164,7 @@
       "matchDepTypes": ["require", "indirect"],
       "matchPackageNames": ["k8s.io/**", "sigs.k8s.io/**"],
       "enabled": true,
-      "postUpdateOptions": ["gomodTidy"],
+      "postUpdateOptions": ["gomodTidy", "gomodUpdateImportPaths"],
       "constraintsFiltering": "strict"
     },
     {
