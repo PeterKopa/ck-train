@@ -6,7 +6,7 @@ require (
 	github.com/chromedp/cdproto v0.162.7
 	github.com/chromedp/chromedp v0.24.9
 	github.com/creack/pty v1.1.24
-	github.com/cucumber/gherkin/go/v42 v42.0.1
+	github.com/cucumber/gherkin/go/v43 v43.1.2
 	github.com/cucumber/godog v0.16.0
 	github.com/cucumber/messages/go/v34 v34.2.1
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
