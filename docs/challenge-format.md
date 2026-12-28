@@ -245,7 +245,7 @@ fields.
 | `type` | string | yes | Check type (see below) |
 | `messageI18n` | map[string]string | multilingual packages | Display descriptions keyed by locale, with an entry for each required locale |
 | `message` | string | single-language packages | Source description copied into the in-memory `messageI18n.en` entry at load time |
-| `resource` | ResourceRef | yes | The Kubernetes object to inspect |
+| `resource` | ResourceRef | yes | The Kubernetes object to inspect; for `rbac_can_i`, the target of the authorization question (name optional) |
 
 Check IDs must be unique within `spec.checks`. The examples below use
 `messageI18n`. For a package without translation maps, use `message` as shown in
@@ -260,6 +260,10 @@ resource:
   namespace: my-namespace   # Omit for cluster-scoped resources
   name: my-deployment
 ```
+
+`name` is optional only for `rbac_can_i`, where an omitted name asks about the
+verb on every object of the kind; there, `namespace` is the target namespace of
+the authorization question.
 
 ---
 
@@ -468,6 +472,102 @@ fails with `Schlüssel "<key>" in Secret/<name> nicht gefunden`.
 | Extra field | Type | Description |
 |-------------|------|-------------|
 | `key` | string | Required literal key name; dots are part of the name |
+
+---
+
+### `rbac_can_i`
+
+Passes when a Kubernetes `SubjectAccessReview` answers `allowed: true` for the
+configured subject, verb and target resource. The API server evaluates the
+request with its configured authorizers, including the applicable RBAC rules, so
+the check reads no Role or binding objects and performs no action on the target
+object.
+
+```yaml
+- id: runner-can-list-pods
+  type: rbac_can_i
+  messageI18n:
+    de: Der ServiceAccount ci-runner darf Pods in exam-rbac auflisten.
+    en: The ci-runner ServiceAccount can list Pods in exam-rbac.
+  verb: list
+  subject:
+    kind: ServiceAccount
+    name: ci-runner
+    namespace: runners
+  resource:
+    apiVersion: v1
+    kind: Pod
+    namespace: exam-rbac
+```
+
+| Extra field | Type | Description |
+|-------------|------|-------------|
+| `verb` | string | Required literal verb such as `list`, `get` or `create` |
+| `subject.kind` | string | Required subject kind: exactly `ServiceAccount`, `User` or `Group` |
+| `subject.name` | string | Required subject name |
+| `subject.namespace` | string | Required for `ServiceAccount`; must be empty for `User` and `Group` |
+
+The verifier maps each subject kind to the review identity as follows:
+
+| Subject kind | `spec.user` | `spec.groups` |
+|--------------|-------------|---------------|
+| `ServiceAccount` | `system:serviceaccount:<namespace>:<name>` | `system:serviceaccounts`, `system:serviceaccounts:<namespace>`, `system:authenticated` |
+| `User` | `<name>` | `system:authenticated` (`system:unauthenticated` for `system:anonymous`) |
+| `Group` | omitted | `[<name>]` only |
+
+A `User` check models no additional groups from an identity provider, and a
+`Group` check evaluates that group alone.
+
+```yaml
+- id: alice-can-get-deployment
+  type: rbac_can_i
+  messageI18n: {de: Der User alice darf das Deployment web lesen., en: The user alice can get the Deployment web.}
+  verb: get
+  subject: {kind: User, name: alice}
+  resource: {apiVersion: apps/v1, kind: Deployment, namespace: exam-rbac, name: web}
+```
+
+```yaml
+- id: readers-can-get-namespace
+  type: rbac_can_i
+  messageI18n: {de: Die Gruppe exam-readers darf den Namespace exam-rbac abrufen., en: The exam-readers group can get the Namespace exam-rbac.}
+  verb: get
+  subject: {kind: Group, name: exam-readers}
+  resource: {apiVersion: v1, kind: Namespace, name: exam-rbac}
+```
+
+Target rules follow the resolved resource scope: a namespaced kind requires
+`resource.namespace`, and a cluster-scoped kind requires it to be empty. The
+target namespace is independent of the subject namespace, so a ServiceAccount
+can be asked about resources in another namespace. Discovery resolves
+`resource.apiVersion` and `resource.kind` to the API group and plural resource.
+A `resource.name` restricts the question to one object; an omitted name asks
+about the verb on every object of the kind. Violating a scope rule fails
+verification before a review is created.
+
+At load time the loader validates the check fields (non-blank `verb`, a
+`subject` with a supported kind, name and the namespace rules for the kind, and
+a non-blank `resource.apiVersion` and `resource.kind`); an invalid check fails
+loading with a `check <id>: ...` message and empty or whitespace-only required
+values are rejected. At verification time the evaluator additionally parses
+`resource.apiVersion`, resolves the kind through discovery and enforces the
+target namespace rules; a failure there is reported as a verification error for
+that check.
+
+An allowed review passes with no detail, even when the response also carries an
+evaluation error. A denied review fails with
+`ServiceAccount <namespace>/<name> darf <verb> nicht auf <target>`, or
+`User <name> darf ...` / `Gruppe <name> darf ...`. `<target>` names the plural
+resource, appends `.<group>` for a non-core group, `/<name>` when a target name
+is set and ` in Namespace <namespace>` for a namespaced kind. A server-supplied
+reason is appended as ` (<reason>)` and an evaluation error as
+` (Auswertungsfehler: <error>)`.
+
+The verifier needs permission to create `SubjectAccessReview` objects (`create`
+on `subjectaccessreviews` in `authorization.k8s.io/v1`). A missing permission
+or any other API failure is reported as a verification error, not as a denied
+learner result. A response without a boolean `status.allowed` is also a
+verification error.
 
 ---
 
