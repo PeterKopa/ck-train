@@ -8,7 +8,7 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/cucumber/gherkin/go/v42 v42.0.1
 	github.com/cucumber/godog v0.16.0
-	github.com/cucumber/messages/go/v34 v34.2.1
+	github.com/cucumber/messages/go/v35 v35.0.0
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/net v0.65.0
