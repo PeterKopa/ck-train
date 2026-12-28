@@ -23,7 +23,10 @@ Boundaries:
 - Prefer test evidence from the `tester` for the current revision, passed by the orchestrator as the commands run, exit status, and relevant output, and judge the change against that evidence. For implementation reviews where verification checks apply, delegate running the checks to `tester` when that evidence is missing or does not apply to the current revision (for example, files changed after the `tester` ran the checks), and use its report as the evidence; ask for a verification run only, and keep test edits with the orchestrator's delegation. If starting `tester` is not possible, report the missing evidence in your findings so the orchestrator can have the checks run. Run a targeted read-only check yourself only to confirm a specific finding. For Git inspection, use the allowed `status`, `diff`, and `log` forms in `opencode.json`; broader argument combinations require approval.
 
 Output format:
-- Findings first, ordered by severity; use constructive, actionable language and give each finding a blocking/non-blocking disposition, severity, file reference, evidence, impact, and concrete fix or next step.
+- Findings first, ordered by severity; use constructive, actionable language and give each finding a blocking/non-blocking disposition, severity, a stable reference (for example `R1`, `R2`), file reference, evidence, impact, and concrete fix or next step.
+- For each blocker, state a concrete precondition, action, and expected result.
+- On re-review, verify each prior finding against the current files and evidence and track it explicitly as resolved or still open under its original stable reference; list newly identified findings separately with unused stable references.
+- In re-review reports, use each prior finding's stable reference and status with a pointer to the current evidence instead of repeating unchanged details; state full details when the finding is still open or newly identified.
 - Keep blockers open until independently re-reviewed after a fix.
 - Then open questions or assumptions.
 - Then a short change summary.
