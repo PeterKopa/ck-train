@@ -46,9 +46,6 @@ func mapLegacyText(c *Challenge) error {
 }
 
 func prepareTranslations(c *Challenge, required []string) error {
-	if !hasTranslations(c) {
-		return mapLegacyText(c)
-	}
 	s := &c.Spec
 	for _, locale := range required {
 		require := func(path string, text LocalizedText) error {
@@ -90,6 +87,16 @@ func prepareTranslations(c *Challenge, required []string) error {
 				return err
 			}
 		}
+	}
+	c.Metadata.Title = c.Metadata.TitleI18n["en"]
+	s.Summary = s.SummaryI18n["en"]
+	s.Instructions = slices.Clone(s.InstructionsI18n["en"])
+	for i := range s.Hints {
+		s.Hints[i].Title = s.Hints[i].TitleI18n["en"]
+		s.Hints[i].body = s.Hints[i].TextI18n["en"]
+	}
+	for i := range s.Checks {
+		s.Checks[i].Message = s.Checks[i].MessageI18n["en"]
 	}
 	return nil
 }

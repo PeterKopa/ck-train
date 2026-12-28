@@ -55,12 +55,19 @@ func LoadDirWithLocales(root string, requiredLocales []string) (*Registry, error
 		}
 
 		challenge.BaseDir = filepath.Dir(path)
+		multilingual := hasTranslations(&challenge)
+		if multilingual {
+			if err := prepareTranslations(&challenge, requiredLocales); err != nil {
+				return fmt.Errorf("validate %s: %w", path, err)
+			}
+		}
 		if err := validateChallenge(challenge); err != nil {
 			return fmt.Errorf("validate %s: %w", path, err)
 		}
-
-		if err := prepareTranslations(&challenge, requiredLocales); err != nil {
-			return fmt.Errorf("validate %s: %w", path, err)
+		if !multilingual {
+			if err := mapLegacyText(&challenge); err != nil {
+				return fmt.Errorf("validate %s: %w", path, err)
+			}
 		}
 		items = append(items, challenge)
 		return nil
@@ -215,6 +222,9 @@ func validateChallengePaths(challenge Challenge) error {
 	}{{label: "spec.solution.file", path: challenge.Spec.Solution.File}}
 
 	for index, hint := range challenge.Spec.Hints {
+		if hint.File == "" && hint.body != "" {
+			continue
+		}
 		paths = append(paths, struct {
 			label string
 			path  string

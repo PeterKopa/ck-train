@@ -7,6 +7,7 @@ An Architecture Decision Record (ADR) explains why CK-Train chose a particular d
 - [0001 — Define challenges as YAML packages](0001-yaml-challenge-packages.md) (Accepted)
 - [0002 — Share GoDog scenarios across the CLI and browser](0002-godog-playability.md) (Accepted)
 - [0003 — Keep translations alongside shared challenge definitions](0003-localized-challenge-text.md) (Accepted)
+- [0004 — Derive canonical English challenge text from locale maps](0004-canonical-localized-challenge-text.md) (Accepted)
 
 ## When to write an ADR
 

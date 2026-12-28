@@ -39,8 +39,7 @@ func (s *Server) languages() []string {
 }
 
 type localeChoice struct {
-	active   string
-	fallback string
+	active string
 }
 
 func (s *Server) requestLocale(w http.ResponseWriter, r *http.Request) localeChoice {
@@ -72,11 +71,11 @@ func (s *Server) requestLocale(w http.ResponseWriter, r *http.Request) localeCho
 	}
 	w.Header().Set("Content-Language", selected)
 	w.Header().Add("Vary", "Accept-Language, Cookie")
-	return localeChoice{active: selected, fallback: fallback}
+	return localeChoice{active: selected}
 }
 
 func (l localeChoice) text(values challenges.LocalizedText, original string) string {
-	for _, key := range []string{l.active, l.fallback, "en"} {
+	for _, key := range []string{l.active, "en"} {
 		if v := values[key]; strings.TrimSpace(v) != "" {
 			return v
 		}
@@ -96,7 +95,7 @@ func (l localeChoice) challenge(c challenges.Challenge) challenges.Challenge {
 	}
 	c.Metadata.Title = l.text(c.Metadata.TitleI18n, c.Metadata.Title)
 	c.Spec.Summary = l.text(c.Spec.SummaryI18n, c.Spec.Summary)
-	for _, key := range []string{l.active, l.fallback, "en"} {
+	for _, key := range []string{l.active, "en"} {
 		if steps := c.Spec.InstructionsI18n[key]; len(steps) > 0 {
 			c.Spec.Instructions = steps
 			break

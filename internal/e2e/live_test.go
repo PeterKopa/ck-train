@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -232,6 +233,243 @@ func TestDeriveParallelGUIFeaturesFromShippedRecipe(t *testing.T) {
 		if len(item.BaselineIDs) != len(shippedCLI.BaselineIDs) || len(item.StepTexts) != len(shippedCLI.StepTexts) {
 			t.Fatalf("derived recipe structure differs: %+v", item)
 		}
+	}
+}
+
+func TestLiveGUIEnvironmentUsesPinnedGermanLocale(t *testing.T) {
+	const (
+		id           = "basic-workload"
+		newNamespace = "ck-train-e2e-live-locale"
+		expectedURL  = "http://127.0.0.1:8080/challenges/" + id
+	)
+	if guiLocale != "de" {
+		t.Fatalf("pinned GUI locale = %q, want de", guiLocale)
+	}
+	root := copyShippedChallenge(t, id)
+	plan, err := planFixture(fixtureOptions{ChallengesDir: root, ChallengeID: id, Namespace: newNamespace})
+	if err != nil {
+		t.Fatalf("planFixture: %v", err)
+	}
+	prepared, err := plan.materialize(filepath.Join(t.TempDir(), "challenges"))
+	if err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
+	canonicalChecks := append([]challenges.Check(nil), prepared.Challenge.Spec.Checks...)
+	localized := localizedGUIChallenge(prepared.Challenge, guiLocale)
+	if localized.Title != prepared.Challenge.Metadata.TitleI18n[guiLocale] {
+		t.Fatalf("localized title = %q, want %q", localized.Title, prepared.Challenge.Metadata.TitleI18n[guiLocale])
+	}
+	if localized.Title == prepared.Challenge.Metadata.Title {
+		t.Fatalf("localized title did not override English base %q", localized.Title)
+	}
+	if localized.Summary != prepared.Challenge.Spec.SummaryI18n[guiLocale] {
+		t.Fatalf("localized summary = %q", localized.Summary)
+	}
+	if !reflect.DeepEqual(localized.Instructions, prepared.Challenge.Spec.InstructionsI18n[guiLocale]) {
+		t.Fatalf("localized instructions = %#v", localized.Instructions)
+	}
+	if reflect.DeepEqual(localized.Instructions, prepared.Challenge.Spec.Instructions) {
+		t.Fatalf("localized instructions did not override differing English-derived base %#v", prepared.Challenge.Spec.Instructions)
+	}
+	if localized.Summary == prepared.Challenge.Spec.SummaryI18n["en"] {
+		t.Fatalf("localized summary did not override English entry %q", localized.Summary)
+	}
+	if len(localized.HintTitles) != len(prepared.Challenge.Spec.Hints) {
+		t.Fatalf("localized hint count = %d, want %d", len(localized.HintTitles), len(prepared.Challenge.Spec.Hints))
+	}
+	for index, hint := range prepared.Challenge.Spec.Hints {
+		if localized.HintTitles[index] != hint.TitleI18n[guiLocale] {
+			t.Errorf("localized hint %d title = %q, want %q", index, localized.HintTitles[index], hint.TitleI18n[guiLocale])
+		}
+	}
+	for index, check := range prepared.Challenge.Spec.Checks {
+		if localized.Checks[index].Message != check.MessageI18n[guiLocale] {
+			t.Errorf("localized check %d message = %q, want %q", index, localized.Checks[index].Message, check.MessageI18n[guiLocale])
+		}
+		if localized.Checks[index].Resource != check.Resource {
+			t.Errorf("localized check %d resource = %+v, want %+v", index, localized.Checks[index].Resource, check.Resource)
+		}
+	}
+	if !reflect.DeepEqual(prepared.Challenge.Spec.Checks, canonicalChecks) {
+		t.Fatalf("canonical materialized checks were modified: %#v", prepared.Challenge.Spec.Checks)
+	}
+
+	env := channelEnv{
+		ChallengeTitle:   localized.Title,
+		ChallengeSummary: localized.Summary,
+		Instructions:     localized.Instructions,
+		HintTitles:       localized.HintTitles,
+		ExpectedChecks:   localized.Checks,
+	}
+	guard := buildMediaGuard(expectedURL, env)
+	guard.ObserveNavigation(expectedURL, 200)
+	for _, line := range []string{
+		localized.Title,
+		localized.Summary,
+		localized.Instructions[0],
+		localized.HintTitles[0],
+		localized.Checks[0].Message,
+		"Namespace/" + newNamespace + " fehlt",
+	} {
+		guard.ObserveVisibleLine(line)
+	}
+	if !guard.Eligible() {
+		t.Fatalf("expected shipped German fixture text eligible: %s", guard.Reason())
+	}
+	rejected := buildMediaGuard(expectedURL, env)
+	rejected.ObserveNavigation(expectedURL, 200)
+	rejected.ObserveVisibleLine(localized.Title)
+	rejected.ObserveVisibleLine(prepared.Challenge.Metadata.Title)
+	if rejected.Eligible() || rejected.Reason() != "unknown_visible_text" {
+		t.Fatalf("English-only title not rejected: eligible=%v reason=%q", rejected.Eligible(), rejected.Reason())
+	}
+}
+
+func TestDirectLiveGUIEnvironmentUsesGermanMapForBrokenDeployment(t *testing.T) {
+	const (
+		id           = "broken-deployment"
+		newNamespace = "ck-train-e2e-live-broken-de"
+		expectedURL  = "http://127.0.0.1:8080/challenges/" + id
+	)
+	root := t.TempDir()
+	source := filepath.Join(repoRootForTest(t), "challenges", id)
+	if err := copyChallengeTree(source, filepath.Join(root, id)); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planFixture(fixtureOptions{ChallengesDir: root, ChallengeID: id, Namespace: newNamespace})
+	if err != nil {
+		t.Fatalf("planFixture: %v", err)
+	}
+	prepared, err := plan.materialize(filepath.Join(t.TempDir(), "challenges"))
+	if err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
+	localized := localizedGUIChallenge(prepared.Challenge, guiLocale)
+	if localized.Title != prepared.Challenge.Metadata.TitleI18n[guiLocale] || localized.Title == prepared.Challenge.Metadata.TitleI18n["en"] {
+		t.Fatalf("localized title = %q, want German map", localized.Title)
+	}
+	if localized.Summary != prepared.Challenge.Spec.SummaryI18n[guiLocale] || localized.Summary == prepared.Challenge.Spec.SummaryI18n["en"] {
+		t.Fatalf("localized summary = %q, want German map", localized.Summary)
+	}
+	if !reflect.DeepEqual(localized.Instructions, prepared.Challenge.Spec.InstructionsI18n[guiLocale]) ||
+		reflect.DeepEqual(localized.Instructions, prepared.Challenge.Spec.InstructionsI18n["en"]) {
+		t.Fatalf("localized instructions = %#v, want German map", localized.Instructions)
+	}
+	env := channelEnv{
+		ChallengeTitle:   localized.Title,
+		ChallengeSummary: localized.Summary,
+		Instructions:     localized.Instructions,
+		HintTitles:       localized.HintTitles,
+		ExpectedChecks:   localized.Checks,
+	}
+	guard := buildMediaGuard(expectedURL, env)
+	guard.ObserveNavigation(expectedURL, 200)
+	for _, line := range []string{
+		localized.Title,
+		localized.Summary,
+		localized.Instructions[0],
+		localized.HintTitles[0],
+		localized.Checks[0].Message,
+		"Deployment/portal fehlt",
+	} {
+		guard.ObserveVisibleLine(line)
+	}
+	if !guard.Eligible() {
+		t.Fatalf("expected broken-deployment German map text eligible: %s", guard.Reason())
+	}
+	rejected := buildMediaGuard(expectedURL, env)
+	rejected.ObserveNavigation(expectedURL, 200)
+	rejected.ObserveVisibleLine(localized.Title)
+	rejected.ObserveVisibleLine(prepared.Challenge.Spec.SummaryI18n["en"])
+	if rejected.Eligible() || rejected.Reason() != "unknown_visible_text" {
+		t.Fatalf("English summary not rejected: eligible=%v reason=%q", rejected.Eligible(), rejected.Reason())
+	}
+}
+
+type recordingTestChannel struct{}
+
+func (recordingTestChannel) Start(context.Context, channelEnv) error { return nil }
+func (recordingTestChannel) Execute(context.Context, channelEnv, command) error {
+	return nil
+}
+func (recordingTestChannel) Verify(context.Context, channelEnv) (channelVerifyResponse, error) {
+	return channelVerifyResponse{}, nil
+}
+func (recordingTestChannel) Close(context.Context) error { return nil }
+
+func TestExecuteExamplePassesLocalizedTextOnlyToGUIChannel(t *testing.T) {
+	const (
+		id           = "inline-hints"
+		newNamespace = "ck-train-e2e-suite-locale"
+	)
+	root := t.TempDir()
+	writeFixtureChallenge(t, root, id, multilingualGUITestFiles(id)("exam-basic"))
+	plan, err := planFixture(fixtureOptions{ChallengesDir: root, ChallengeID: id, Namespace: newNamespace})
+	if err != nil {
+		t.Fatalf("planFixture: %v", err)
+	}
+	prepared, err := plan.materialize(filepath.Join(t.TempDir(), "challenges"))
+	if err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
+	canonical := prepared.Challenge
+	localized := localizedGUIChallenge(canonical, guiLocale)
+	opts := Options{Screenshots: captureOff, Video: captureOff}
+	nsClient := &fakeNamespaceClient{
+		create: func(context.Context, *unstructured.Unstructured, metav1.CreateOptions) (*unstructured.Unstructured, error) {
+			return nil, errors.New("stop after channel setup")
+		},
+	}
+	for _, tc := range []struct {
+		channel   string
+		wantTitle string
+		wantText  func(channelEnv) bool
+	}{
+		{
+			channel:   "CLI",
+			wantTitle: canonical.Metadata.Title,
+			wantText: func(env channelEnv) bool {
+				return env.ChallengeSummary == canonical.Spec.Summary &&
+					reflect.DeepEqual(env.Instructions, canonical.Spec.Instructions) &&
+					reflect.DeepEqual(env.HintTitles, hintTitles(canonical)) &&
+					reflect.DeepEqual(env.ExpectedChecks, canonical.Spec.Checks)
+			},
+		},
+		{
+			channel:   "GUI",
+			wantTitle: localized.Title,
+			wantText: func(env channelEnv) bool {
+				return env.ChallengeSummary == localized.Summary &&
+					reflect.DeepEqual(env.Instructions, localized.Instructions) &&
+					reflect.DeepEqual(env.HintTitles, localized.HintTitles) &&
+					reflect.DeepEqual(env.ExpectedChecks, localized.Checks)
+			},
+		},
+	} {
+		t.Run(tc.channel, func(t *testing.T) {
+			var captured channelEnv
+			deps := suiteDeps{
+				channels: map[string]channelFactory{
+					tc.channel: func(env channelEnv) (channel, error) {
+						captured = env
+						return recordingTestChannel{}, nil
+					},
+				},
+			}
+			_ = executeExample(t.Context(), opts, deps, nil, nsClient, nil, &caseSpec{
+				Channel:        tc.channel,
+				ChallengeID:    id,
+				Namespace:      newNamespace,
+				Plan:           plan,
+				ExpectedChecks: append([]challenges.Check(nil), canonical.Spec.Checks...),
+			})
+			if captured.ChallengeTitle != tc.wantTitle {
+				t.Fatalf("channel %s title = %q, want %q", tc.channel, captured.ChallengeTitle, tc.wantTitle)
+			}
+			if !tc.wantText(captured) {
+				t.Fatalf("channel %s environment text does not match %s expectations: %+v", tc.channel, tc.channel, captured)
+			}
+		})
 	}
 }
 
@@ -600,7 +838,7 @@ func liveNonZeroGUIFailureEvidence(t *testing.T, ctx context.Context, repo strin
 			t.Errorf("close shared browser for nonzero probe: %v", closeErr)
 		}
 	}()
-	preparedFixture := fixture.Prepared
+	localized := localizedGUIChallenge(fixture.Prepared.Challenge, guiLocale)
 	env := channelEnv{
 		Channel:          "GUI",
 		BaseURL:          fixture.BaseURL,
@@ -613,11 +851,11 @@ func liveNonZeroGUIFailureEvidence(t *testing.T, ctx context.Context, repo strin
 		ArtifactDir:      t.TempDir(),
 		Screenshots:      captureOff,
 		Video:            captureOff,
-		ExpectedChecks:   preparedFixture.Challenge.Spec.Checks,
-		ChallengeTitle:   preparedFixture.Challenge.Metadata.Title,
-		ChallengeSummary: preparedFixture.Challenge.Spec.Summary,
-		Instructions:     preparedFixture.Challenge.Spec.Instructions,
-		HintTitles:       hintTitles(preparedFixture.Challenge),
+		ExpectedChecks:   localized.Checks,
+		ChallengeTitle:   localized.Title,
+		ChallengeSummary: localized.Summary,
+		Instructions:     localized.Instructions,
+		HintTitles:       localized.HintTitles,
 		CaptureLimits:    defaultCaptureLimits(),
 		MediaBudget:      newSuiteMediaBudget(defaultCaptureLimits().SuiteMediaBudget),
 	}

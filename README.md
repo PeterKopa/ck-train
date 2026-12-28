@@ -146,7 +146,6 @@ Each challenge lives in its own directory, for example:
 challenges/basic-workload/
 	challenge.yaml
 	setup/
-	hints/
 	solution/
 ```
 
