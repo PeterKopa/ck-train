@@ -308,10 +308,69 @@ checking the target port.
 
 ---
 
+### `configmap_key_exists`
+
+Passes if a ConfigMap has a key with the given name. The resource must be the
+namespaced core `v1` ConfigMap; an omitted or blank `key` fails loading. Other
+kinds or API versions fail verification with a configuration error before the
+object is fetched. The key is looked up literally in `data` and `binaryData`;
+presence is name-only, so an empty value still counts and values are never
+decoded or compared. A missing ConfigMap fails with `ConfigMap/<name> fehlt`,
+and a missing key fails with
+`Schlüssel "<key>" in ConfigMap/<name> nicht gefunden`.
+
+```yaml
+- id: configmap-key
+  type: configmap_key_exists
+  message: ConfigMap web contains key app.conf.
+  resource:
+    apiVersion: v1
+    kind: ConfigMap
+    namespace: exam-basic
+    name: web
+  key: app.conf
+```
+
+| Extra field | Type | Description |
+|-------------|------|-------------|
+| `key` | string | Required literal key name; dots are part of the name |
+
+---
+
+### `secret_key_exists`
+
+Passes if a Secret has a key with the given name. The resource must be the
+namespaced core `v1` Secret; an omitted or blank `key` fails loading. Other
+kinds or API versions fail verification with a configuration error before the
+object is fetched. The key is looked up literally in `data` only; Kubernetes
+merges `stringData` into `data` when the object is written. Presence is
+name-only, so an empty value still counts and values are never decoded or
+compared. A missing Secret fails with `Secret/<name> fehlt`, and a missing key
+fails with `Schlüssel "<key>" in Secret/<name> nicht gefunden`.
+
+```yaml
+- id: secret-key
+  type: secret_key_exists
+  message: Secret credentials contains key password.
+  resource:
+    apiVersion: v1
+    kind: Secret
+    namespace: exam-basic
+    name: credentials
+  key: password
+```
+
+| Extra field | Type | Description |
+|-------------|------|-------------|
+| `key` | string | Required literal key name; dots are part of the name |
+
+---
+
 ## Complete Example
 
 See [challenges/basic-workload/challenge.yaml](../challenges/basic-workload/challenge.yaml)
-for a fully annotated real-world example covering all currently supported check
+for a worked real-world example that uses some of the available check types.
+See [Check Types](#check-types) for the authoritative list of supported check
 types.
 
 ### Basic Workload Training Fixture

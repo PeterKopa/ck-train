@@ -159,6 +159,8 @@ Check types available in the current MVP:
 - `container_image`
 - `deployment_available`
 - `service_port`
+- `configmap_key_exists`
+- `secret_key_exists`
 
 These cover a wide range of standard CKA and CKAD tasks declaratively. The verifier engine can be extended with additional check types for more complex labs.
 

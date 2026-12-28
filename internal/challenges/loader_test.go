@@ -271,6 +271,94 @@ func TestLoadDirRejectsMissingTypeSpecificFields(t *testing.T) {
 `,
 			want: "port must be > 0",
 		},
+		{
+			name: "configmap key exists missing key",
+			checkBlock: `
+    - id: cm-missing-key
+      type: configmap_key_exists
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: ConfigMap
+        namespace: default
+        name: app-config
+`,
+			want: "check cm-missing-key: key is required for configmap_key_exists",
+		},
+		{
+			name: "configmap key exists empty key",
+			checkBlock: `
+    - id: cm-empty-key
+      type: configmap_key_exists
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: ConfigMap
+        namespace: default
+        name: app-config
+      key: ""
+`,
+			want: "check cm-empty-key: key is required for configmap_key_exists",
+		},
+		{
+			name: "configmap key exists whitespace key",
+			checkBlock: `
+    - id: cm-whitespace-key
+      type: configmap_key_exists
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: ConfigMap
+        namespace: default
+        name: app-config
+      key: "   "
+`,
+			want: "check cm-whitespace-key: key is required for configmap_key_exists",
+		},
+		{
+			name: "secret key exists missing key",
+			checkBlock: `
+    - id: secret-missing-key
+      type: secret_key_exists
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Secret
+        namespace: default
+        name: app-secret
+`,
+			want: "check secret-missing-key: key is required for secret_key_exists",
+		},
+		{
+			name: "secret key exists empty key",
+			checkBlock: `
+    - id: secret-empty-key
+      type: secret_key_exists
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Secret
+        namespace: default
+        name: app-secret
+      key: ""
+`,
+			want: "check secret-empty-key: key is required for secret_key_exists",
+		},
+		{
+			name: "secret key exists whitespace key",
+			checkBlock: `
+    - id: secret-whitespace-key
+      type: secret_key_exists
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Secret
+        namespace: default
+        name: app-secret
+      key: "   "
+`,
+			want: "check secret-whitespace-key: key is required for secret_key_exists",
+		},
 	}
 
 	for _, tt := range tests {
@@ -316,6 +404,97 @@ spec:
 				t.Fatalf("expected error containing %q, got %v", tt.want, err)
 			}
 		})
+	}
+}
+
+func TestLoadDirKeyPresenceChecks(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	challengeDir := filepath.Join(root, "key-presence")
+	if err := os.MkdirAll(filepath.Join(challengeDir, "solution"), 0o750); err != nil {
+		t.Fatalf("mkdir challenge dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(challengeDir, "solution", "solution.yaml"), []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: default\n"), 0o600); err != nil {
+		t.Fatalf("write solution: %v", err)
+	}
+
+	challengeYAML := strings.TrimSpace(`
+apiVersion: cktrain.dev/v1alpha1
+kind: Challenge
+metadata:
+  id: key-presence
+  title: Key Presence
+spec:
+  cluster: kind
+  summary: summary
+  instructions:
+    - step
+  setup:
+    apply: []
+  reset:
+    delete: []
+  hints: []
+  solution:
+    file: solution/solution.yaml
+  checks:
+    - id: cm-key
+      type: configmap_key_exists
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: ConfigMap
+        namespace: default
+        name: app-config
+      key: app.conf
+    - id: secret-key
+      type: secret_key_exists
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Secret
+        namespace: default
+        name: app-secret
+      key: app.conf
+    - id: secret-key-literal
+      type: secret_key_exists
+      message: msg
+      resource:
+        apiVersion: v1
+        kind: Secret
+        namespace: default
+        name: app-secret
+      key: " app.conf "
+`) + "\n"
+
+	if err := os.WriteFile(filepath.Join(challengeDir, "challenge.yaml"), []byte(challengeYAML), 0o600); err != nil {
+		t.Fatalf("write challenge yaml: %v", err)
+	}
+
+	registry, err := LoadDir(root)
+	if err != nil {
+		t.Fatalf("load challenge: %v", err)
+	}
+	challenge, ok := registry.Get("key-presence")
+	if !ok {
+		t.Fatal("expected challenge to be loaded")
+	}
+	want := []struct {
+		id  string
+		typ string
+		key string
+	}{
+		{id: "cm-key", typ: "configmap_key_exists", key: "app.conf"},
+		{id: "secret-key", typ: "secret_key_exists", key: "app.conf"},
+		{id: "secret-key-literal", typ: "secret_key_exists", key: " app.conf "},
+	}
+	if len(challenge.Spec.Checks) != len(want) {
+		t.Fatalf("expected %d checks, got %d", len(want), len(challenge.Spec.Checks))
+	}
+	for i, check := range challenge.Spec.Checks {
+		if check.ID != want[i].id || check.Type != want[i].typ || check.Key != want[i].key {
+			t.Fatalf("check %d: expected (%q, %q, %q), got (%q, %q, %q)", i, want[i].id, want[i].typ, want[i].key, check.ID, check.Type, check.Key)
+		}
 	}
 }
 

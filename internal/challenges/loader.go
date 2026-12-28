@@ -197,6 +197,10 @@ func validateCheck(check Check, seenIDs map[string]struct{}) error {
 		if check.Port <= 0 {
 			return fmt.Errorf("check %s: port must be > 0 for service_port", check.ID)
 		}
+	case "configmap_key_exists", "secret_key_exists":
+		if strings.TrimSpace(check.Key) == "" {
+			return fmt.Errorf("check %s: key is required for %s", check.ID, check.Type)
+		}
 	default:
 		return fmt.Errorf("check %s: unsupported type %q", check.ID, check.Type)
 	}
