@@ -10,6 +10,9 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"k8s.io/apimachinery/pkg/api/validate/content"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 const namespacePlaceholder = "{{namespace}}"
@@ -294,7 +297,29 @@ func validateCommandFamily(positionals []string, flags map[string]string, namesp
 		if !ok {
 			return errors.New("patch deployment requires -p/--patch")
 		}
-		if err := validateJSONPatch(patchValue, namespace); err != nil {
+		if err := validateJSONPatch(patchValue, namespace, "deployment"); err != nil {
+			return err
+		}
+		return nil
+	case "patch service":
+		if len(positionals) != 3 {
+			return errors.New("patch service requires exactly one name")
+		}
+		if errs := validation.IsDNS1035Label(positionals[2]); len(errs) > 0 {
+			return fmt.Errorf("service name %q is invalid", positionals[2])
+		}
+		if err := requireAllowedFlags(flags, "namespace", "type", "patch"); err != nil {
+			return err
+		}
+		patchType, ok := flags["type"]
+		if !ok || patchType != "json" {
+			return errors.New("patch service requires --type=json")
+		}
+		patchValue, ok := flags["patch"]
+		if !ok {
+			return errors.New("patch service requires -p/--patch")
+		}
+		if err := validateJSONPatch(patchValue, namespace, "service"); err != nil {
 			return err
 		}
 		return nil
@@ -668,7 +693,7 @@ func isSafeUnquotedRune(r rune) bool {
 	}
 }
 
-func validateJSONPatch(patch, namespace string) error {
+func validateJSONPatch(patch, namespace, resource string) error {
 	trimmed := strings.TrimSpace(patch)
 	if trimmed == "" {
 		return errors.New("JSON patch is empty")
@@ -693,7 +718,7 @@ func validateJSONPatch(patch, namespace string) error {
 		if err != nil {
 			return err
 		}
-		if err := validatePatchObject(fields, namespace); err != nil {
+		if err := validatePatchObject(fields, namespace, resource); err != nil {
 			return err
 		}
 	}
@@ -781,12 +806,13 @@ const (
 )
 
 type patchPathRule struct {
-	kind     patchValueKind
-	validate func(string) error
-	enum     []string
+	kind       patchValueKind
+	validate   func(string) error
+	enum       []string
+	requiredOp string
 }
 
-func validatePatchObject(fields map[string]json.RawMessage, namespace string) error {
+func validatePatchObject(fields map[string]json.RawMessage, namespace, resource string) error {
 	opRaw, ok := fields["op"]
 	if !ok {
 		return errors.New("JSON patch operation requires op")
@@ -806,9 +832,12 @@ func validatePatchObject(fields map[string]json.RawMessage, namespace string) er
 	if err != nil {
 		return errors.New("JSON patch path must be a string")
 	}
-	rule, err := validatePatchPath(path)
+	rule, err := validatePatchPath(path, resource)
 	if err != nil {
 		return err
+	}
+	if rule.requiredOp != "" && op != rule.requiredOp {
+		return fmt.Errorf("JSON patch op %q is unsupported for this path", op)
 	}
 	valueRaw, hasValue := fields["value"]
 	if op == "remove" {
@@ -823,7 +852,7 @@ func validatePatchObject(fields map[string]json.RawMessage, namespace string) er
 	return validatePatchValue(rule, valueRaw, namespace)
 }
 
-func validatePatchPath(path string) (patchPathRule, error) {
+func validatePatchPath(path, resource string) (patchPathRule, error) {
 	if path == "" || !strings.HasPrefix(path, "/") {
 		return patchPathRule{}, errors.New("JSON patch path must be a JSON pointer")
 	}
@@ -835,6 +864,16 @@ func validatePatchPath(path string) (patchPathRule, error) {
 			return patchPathRule{}, errors.New("JSON patch path has an invalid pointer token")
 		}
 		tokens[index] = decoded
+	}
+
+	if resource == "service" {
+		if len(tokens) == 3 && tokens[0] == "spec" && tokens[1] == "selector" {
+			if errs := content.IsLabelKey(tokens[2]); len(errs) > 0 {
+				return patchPathRule{}, fmt.Errorf("label key %q is invalid", tokens[2])
+			}
+			return patchPathRule{kind: patchLabelValue, requiredOp: "replace"}, nil
+		}
+		return patchPathRule{}, fmt.Errorf("JSON patch path %q is unsupported", path)
 	}
 
 	switch {

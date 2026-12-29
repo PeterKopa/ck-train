@@ -3332,3 +3332,249 @@ func TestGUIHintObservationAfterValidationFailure(t *testing.T) {
 		}
 	})
 }
+
+func TestGUIMediaGuardAllowsServiceSelectorRepair(t *testing.T) {
+	const (
+		expectedURL  = "http://127.0.0.1:8080/challenges/broken-service-selector"
+		namespace    = "ck-train-e2e-selector"
+		recipe       = `kubectl patch service web -n {{namespace}} --type=json -p='[{"op":"replace","path":"/spec/selector/app","value":"web"}]'`
+		serviceLine  = "service/web patched"
+		selectorLine = `spec.selector["app"]: erwartet "web", gefunden "web-typo"`
+		exactLine    = "erwartet map[app:web], gefunden map[app:web-typo]"
+	)
+	commands, err := validateCommandTable([]string{"command", recipe}, namespace)
+	if err != nil {
+		t.Fatalf("validateCommandTable: %v", err)
+	}
+	serviceRef := challenges.ResourceRef{APIVersion: "v1", Kind: "Service", Namespace: namespace, Name: "web"}
+	env := channelEnv{
+		Commands: []command{commands[0]},
+		ExpectedChecks: []challenges.Check{
+			{
+				ID:       "service-selector",
+				Type:     "service_selector_matches",
+				Message:  "Der Service-Selektor passt zu den Pod-Labels.",
+				Resource: serviceRef,
+				Labels:   map[string]string{"app": "web"},
+			},
+			{
+				ID:       "service-selector-exact",
+				Type:     "field_equals",
+				Message:  "Der Service-Selektor besteht genau aus app=web.",
+				Resource: serviceRef,
+				Field:    "spec.selector",
+				Value:    map[string]string{"app": "web"},
+			},
+		},
+	}
+	lines := []string{serviceLine, selectorLine, exactLine}
+
+	t.Run("command output and baseline details stay eligible without trusted status", func(t *testing.T) {
+		guard := buildMediaGuard(expectedURL, env)
+		if _, ok := guard.allowedLines[serviceLine]; !ok {
+			t.Fatalf("service command output missing from ordinary allowlist: %q", serviceLine)
+		}
+		for _, line := range lines {
+			if _, trusted := guard.trustedLines[line]; trusted {
+				t.Fatalf("service repair line unexpectedly trusted: %q", line)
+			}
+		}
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		for _, line := range lines {
+			guard.ObserveVisibleLine(line)
+		}
+		if !guard.Eligible() {
+			t.Fatalf("expected service selector repair lines eligible: %s", guard.Reason())
+		}
+	})
+
+	t.Run("pty observer admits CRLF service lines as ordinary lines", func(t *testing.T) {
+		guard := buildMediaGuard(expectedURL, env)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		for _, line := range lines {
+			guard.ObservePTYBinary([]byte(line + "\r\n"))
+		}
+		guard.FinishPTY()
+		if !guard.Eligible() {
+			t.Fatalf("expected PTY service selector repair lines eligible: %s", guard.Reason())
+		}
+		for _, line := range lines {
+			if _, trusted := guard.trustedLines[line]; trusted {
+				t.Fatalf("PTY service repair line unexpectedly trusted: %q", line)
+			}
+		}
+	})
+
+	t.Run("map[string]any expected selector value admits exact detail", func(t *testing.T) {
+		anyEnv := env
+		anyEnv.ExpectedChecks = append([]challenges.Check(nil), env.ExpectedChecks...)
+		anyEnv.ExpectedChecks[1].Value = map[string]any{"app": "web"}
+		guard := buildMediaGuard(expectedURL, anyEnv)
+		guard.ObserveNavigation(expectedURL, 200)
+		guard.ObserveVisibleLine("ck-train>")
+		guard.ObserveVisibleLine(exactLine)
+		if !guard.Eligible() {
+			t.Fatalf("exact detail with map[string]any expected value rejected: %s", guard.Reason())
+		}
+	})
+
+	otherCommands, err := validateCommandTable([]string{
+		"command",
+		`kubectl patch service other -n {{namespace}} --type=json -p='[{"op":"replace","path":"/spec/selector/app","value":"web"}]'`,
+	}, namespace)
+	if err != nil {
+		t.Fatalf("validateCommandTable for other service: %v", err)
+	}
+	deploymentRef := challenges.ResourceRef{APIVersion: "apps/v1", Kind: "Deployment", Namespace: namespace, Name: "web"}
+	wrongKindEnv := channelEnv{
+		Commands: []command{commands[0]},
+		ExpectedChecks: []challenges.Check{
+			{ID: "deployment-selector", Type: "service_selector_matches", Message: "Selector pruefen.", Resource: deploymentRef, Labels: map[string]string{"app": "web"}},
+			{ID: "deployment-selector-exact", Type: "field_equals", Message: "Genauer Selector pruefen.", Resource: deploymentRef, Field: "spec.selector", Value: map[string]string{"app": "web"}},
+		},
+	}
+	multiEntryEnv := channelEnv{
+		Commands: []command{commands[0]},
+		ExpectedChecks: []challenges.Check{
+			env.ExpectedChecks[0],
+			{ID: "multi-entry", Type: "field_equals", Message: "Mehrere Eintraege.", Resource: serviceRef, Field: "spec.selector", Value: map[string]string{"app": "web", "tier": "frontend"}},
+		},
+	}
+	otherServiceCheckRef := challenges.ResourceRef{APIVersion: "v1", Kind: "Service", Namespace: namespace, Name: "other"}
+	mismatchedResourceEnv := channelEnv{
+		Commands: []command{commands[0]},
+		ExpectedChecks: []challenges.Check{
+			{ID: "other-selector", Type: "service_selector_matches", Message: "Anderer Service.", Resource: otherServiceCheckRef, Labels: map[string]string{"app": "web"}},
+			{ID: "web-selector-exact", Type: "field_equals", Message: "Genauer Selector.", Resource: serviceRef, Field: "spec.selector", Value: map[string]string{"app": "web"}},
+		},
+	}
+
+	rejectedCases := []struct {
+		name       string
+		env        channelEnv
+		line       string
+		wantReason string
+	}{
+		{
+			name:       "wrong expected selector value",
+			env:        env,
+			line:       `spec.selector["app"]: erwartet "api", gefunden "web-typo"`,
+			wantReason: "unknown_visible_text",
+		},
+		{
+			name:       "wrong expected map value",
+			env:        env,
+			line:       "erwartet map[app:api], gefunden map[app:web-typo]",
+			wantReason: "unknown_visible_text",
+		},
+		{
+			name:       "unconfigured selector key",
+			env:        env,
+			line:       `spec.selector["tier"]: erwartet "web", gefunden "web-typo"`,
+			wantReason: "unknown_visible_text",
+		},
+		{
+			name:       "unconfigured map key",
+			env:        env,
+			line:       "erwartet map[tier:web], gefunden map[tier:web-typo]",
+			wantReason: "unknown_visible_text",
+		},
+		{
+			name:       "overlength observed selector value",
+			env:        env,
+			line:       `spec.selector["app"]: erwartet "web", gefunden "` + strings.Repeat("a", 64) + `"`,
+			wantReason: "unknown_visible_text",
+		},
+		{
+			name:       "overlength observed map value",
+			env:        env,
+			line:       "erwartet map[app:web], gefunden map[app:" + strings.Repeat("a", 64) + "]",
+			wantReason: "unknown_visible_text",
+		},
+		{
+			name:       "extra map entry",
+			env:        env,
+			line:       "erwartet map[app:web], gefunden map[app:web-typo tier:frontend]",
+			wantReason: "unknown_visible_text",
+		},
+		{
+			name:       "multi-entry expected map",
+			env:        multiEntryEnv,
+			line:       exactLine,
+			wantReason: "unknown_visible_text",
+		},
+		{
+			name:       "selector check on different Service resource",
+			env:        mismatchedResourceEnv,
+			line:       exactLine,
+			wantReason: "unknown_visible_text",
+		},
+		{
+			name:       "selector detail with trailing text",
+			env:        env,
+			line:       selectorLine + " (extra)",
+			wantReason: "unknown_visible_text",
+		},
+		{
+			name:       "map detail with trailing text",
+			env:        env,
+			line:       exactLine + " (extra)",
+			wantReason: "unknown_visible_text",
+		},
+		{
+			name:       "sensitive observed selector value",
+			env:        env,
+			line:       `spec.selector["app"]: erwartet "web", gefunden "secret"`,
+			wantReason: "sensitive_content",
+		},
+		{
+			name:       "sensitive observed map value",
+			env:        env,
+			line:       "erwartet map[app:web], gefunden map[app:token]",
+			wantReason: "sensitive_content",
+		},
+		{
+			name: "sensitive service name in command output",
+			env: channelEnv{Commands: []command{{
+				ExpandedText: "kubectl patch service secret -n " + namespace + ` --type=json -p='[{"op":"replace","path":"/spec/selector/app","value":"web"}]'`,
+				Argv:         []string{"patch", "service", "secret", "-n", namespace, "--type=json", `-p=[{"op":"replace","path":"/spec/selector/app","value":"web"}]`},
+			}}},
+			line:       "service/secret patched",
+			wantReason: "sensitive_content",
+		},
+		{
+			name:       "wrong resource kind for selector detail",
+			env:        wrongKindEnv,
+			line:       selectorLine,
+			wantReason: "unknown_visible_text",
+		},
+		{
+			name:       "wrong resource kind for exact map detail",
+			env:        wrongKindEnv,
+			line:       exactLine,
+			wantReason: "unknown_visible_text",
+		},
+		{
+			name:       "different Service command output",
+			env:        channelEnv{Commands: []command{otherCommands[0]}},
+			line:       serviceLine,
+			wantReason: "unknown_visible_text",
+		},
+	}
+	for _, tc := range rejectedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			guard := buildMediaGuard(expectedURL, tc.env)
+			if _, trusted := guard.trustedLines[tc.line]; trusted {
+				t.Fatalf("rejected line unexpectedly trusted: %q", tc.line)
+			}
+			guard.ObserveNavigation(expectedURL, 200)
+			guard.ObserveVisibleLine("ck-train>")
+			guard.ObserveVisibleLine(tc.line)
+			if guard.Eligible() || guard.Reason() != tc.wantReason {
+				t.Fatalf("line %q not rejected as %q: eligible=%v reason=%q", tc.line, tc.wantReason, guard.Eligible(), guard.Reason())
+			}
+		})
+	}
+}

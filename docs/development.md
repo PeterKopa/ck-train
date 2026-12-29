@@ -545,8 +545,12 @@ Each row carries exactly one `{{namespace}}` placeholder as the namespace flag
 value; the single exception is a `create rolebinding` row, which carries it a
 second time as the namespace part of `--serviceaccount={{namespace}}:<name>`.
 Supported `kubectl` command families are `create deployment`, `patch
-deployment`, `expose deployment`, `get deployment`, `create role`, and
-`create rolebinding`. `get deployment` accepts one deployment name plus
+deployment`, `patch service`, `expose deployment`, `get deployment`, `create
+role`, and `create rolebinding`. `patch service` accepts one DNS-1035 Service
+name with `-n {{namespace}}`, `--type=json`, and one inline `-p`/`--patch`
+JSON Patch payload; each operation must be `replace` on a single selector
+entry at `/spec/selector/<label-key>` with a validated label key and value.
+`get deployment` accepts one deployment name plus
 `--output='custom-columns=IMAGE:.spec.template.spec.containers[0].image'` as a
 diagnostic command; its media-guard allowlist admits only the `IMAGE` header
 while that command is configured. Image-reference output lines require a
@@ -965,6 +969,7 @@ ck-train/
 │   ├── basic-workload/
 │   ├── broken-deployment/
 │   ├── broken-image/
+│   ├── broken-service-selector/
 │   └── rbac-service-account/
 ├── docs/                 # This documentation
 ├── scripts/              # Helper scripts

@@ -189,6 +189,7 @@ The current MVP already includes:
 - [`basic-workload`](challenges/basic-workload/challenge.yaml) — create a Deployment and expose it through a Service
 - [`broken-deployment`](challenges/broken-deployment/challenge.yaml) — diagnose a missing workload after maintenance and restore availability
 - [`rbac-service-account`](challenges/rbac-service-account/challenge.yaml) — grant a ServiceAccount read access to Deployments with a Role and a RoleBinding
+- [`broken-service-selector`](challenges/broken-service-selector/challenge.yaml) — repair a Service selector so it routes to the Deployment's Pods
 - start, reset, verification, hints, and solution flow
 
 ## Planned Next Steps

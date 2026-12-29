@@ -658,6 +658,10 @@ func allowedCommandOutputLines(commands []command) (allowed, trusted []string) {
 			if safeIdentifier(positionals[2]) == positionals[2] {
 				allowed = append(allowed, "deployment.apps/"+positionals[2]+" patched")
 			}
+		case "patch service":
+			if safeIdentifier(positionals[2]) == positionals[2] {
+				allowed = append(allowed, "service/"+positionals[2]+" patched")
+			}
 		case "expose deployment":
 			name := flags["name"]
 			if name == "" {
@@ -840,6 +844,32 @@ func buildMediaGuard(expectedURL string, env channelEnv) *mediaGuard {
 				regexp.QuoteMeta(check.Resource.Namespace),
 			)))
 		}
+		if check.Type == "service_selector_matches" &&
+			check.Resource.APIVersion == apiVersionV1 &&
+			check.Resource.Kind == kindService {
+			for key, expected := range check.Labels {
+				patterns = append(patterns, regexp.MustCompile(fmt.Sprintf(
+					`^spec\.selector\[%s\]: erwartet %s, gefunden "%s"$`,
+					regexp.QuoteMeta(fmt.Sprintf("%q", key)),
+					regexp.QuoteMeta(fmt.Sprintf("%q", expected)),
+					mediaGuardLabelValuePattern,
+				)))
+			}
+		}
+		if check.Type == "field_equals" &&
+			check.Field == "spec.selector" &&
+			check.Resource.APIVersion == apiVersionV1 &&
+			check.Resource.Kind == kindService {
+			if key, expected, ok := singleStringMapEntry(check.Value); ok &&
+				configuredServiceSelectorExpectation(env.ExpectedChecks, check.Resource, key, expected) {
+				patterns = append(patterns, regexp.MustCompile(fmt.Sprintf(
+					`^erwartet %s, gefunden map\[%s:%s\]$`,
+					regexp.QuoteMeta(fmt.Sprintf("map[%s:%s]", key, expected)),
+					regexp.QuoteMeta(key),
+					mediaGuardLabelValuePattern,
+				)))
+			}
+		}
 	}
 	for _, cmd := range env.Commands {
 		allowed = append(allowed, cmd.ExpandedText)
@@ -861,6 +891,44 @@ func buildMediaGuard(expectedURL string, env channelEnv) *mediaGuard {
 		guard.AllowTrustedLine(line)
 	}
 	return guard
+}
+
+const mediaGuardLabelValuePattern = `(?:[A-Za-z0-9]|[A-Za-z0-9][-A-Za-z0-9_.]{0,61}[A-Za-z0-9])`
+
+func singleStringMapEntry(value any) (string, string, bool) {
+	switch typed := value.(type) {
+	case map[string]string:
+		if len(typed) != 1 {
+			return "", "", false
+		}
+		for key, text := range typed {
+			return key, text, true
+		}
+	case map[string]any:
+		if len(typed) != 1 {
+			return "", "", false
+		}
+		for key, raw := range typed {
+			text, ok := raw.(string)
+			if !ok {
+				return "", "", false
+			}
+			return key, text, true
+		}
+	}
+	return "", "", false
+}
+
+func configuredServiceSelectorExpectation(checks []challenges.Check, resource challenges.ResourceRef, key, expected string) bool {
+	for _, check := range checks {
+		if check.Type != "service_selector_matches" || check.Resource != resource {
+			continue
+		}
+		if value, ok := check.Labels[key]; ok && value == expected {
+			return true
+		}
+	}
+	return false
 }
 
 func expectedHintHeading(expected firstHintExpectation) string {
