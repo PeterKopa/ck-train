@@ -820,7 +820,10 @@ follows the regular Go module rules.
 For major updates in both Go module groups, `gomodUpdateImportPaths` lets
 Renovate rewrite versioned imports in Go source files before running
 `go mod tidy`. The workflow uses `actions/setup-go` to select the Go version
-from `go.mod` and add the Go binary directory to `PATH`. Renovate installs
+from `go.mod` and add `$(go env GOPATH)/bin` to `PATH`. The workflow passes
+that directory as `GOBIN` through `RENOVATE_CUSTOM_ENV_VARIABLES` so
+`go install` places the migration tool on `PATH` even when Renovate sets
+its own `GOPATH`. Renovate installs
 `github.com/marwan-at-work/mod` at the version pinned by `constraints.gomodMod`
 in `renovate.json` when it needs to migrate imports.
 

@@ -59,7 +59,11 @@ jobs:
           install_args: "npm:renovate"
 
       - name: Run Renovate
-        run: renovate
+        run: |
+          gobin="$(go env GOPATH)/bin"
+          RENOVATE_CUSTOM_ENV_VARIABLES=$(jq -cn --arg dir "$gobin" '{GOBIN: $dir}')
+          export RENOVATE_CUSTOM_ENV_VARIABLES
+          renovate
         env:
           RENOVATE_TOKEN: ${{ steps.app-token.outputs.token }}
           RENOVATE_REPOSITORIES: ${{ github.repository }}
