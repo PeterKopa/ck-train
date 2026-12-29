@@ -19,7 +19,7 @@ import (
 	"unicode"
 
 	"github.com/PeterKopa/ck-train/internal/challenges"
-	gherkin "github.com/cucumber/gherkin/go/v42"
+	gherkin "github.com/cucumber/gherkin/go/v43"
 	"github.com/cucumber/godog"
 	messages "github.com/cucumber/messages/go/v34"
 )
