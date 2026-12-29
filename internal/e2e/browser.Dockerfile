@@ -1,6 +1,6 @@
 # Derived, loopback-only CDP browser for the opt-in E2E playability suite.
 # Renovate updates the pinned base tag and digest through the Dockerfile manager.
-FROM chromedp/headless-shell:161.0.8212.0@sha256:ca060e1eff9381b0b81280c49a60a609850aafc7037dfcc33093622d31eeccf3
+FROM chromedp/headless-shell:161.0.8219.4@sha256:098515f9b79a8a269bd9d2e972824518fac99ec2558c5d07eb5c8a7740e8a024
 
 LABEL dev.cktrain.e2e.browser.image="derived" \
       dev.cktrain.e2e.browser.source="internal/e2e/browser.Dockerfile"
